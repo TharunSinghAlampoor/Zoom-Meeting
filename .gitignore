@@ -1,0 +1,28 @@
+# Maven build output
+backend/target/
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# IDE & editor files
+.vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+
+# Environment & logs
+.env
+.env.*
+*.log
+*.dump
+*.dumpstream
+
+# OS files
+.DS_Store
+Thumbs.db
