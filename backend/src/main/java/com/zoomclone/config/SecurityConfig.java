@@ -44,6 +44,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/api/health", "/actuator/health/**", "/ws/**").permitAll()
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/meetings/mine").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/meetings/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/meetings/*/join").permitAll()

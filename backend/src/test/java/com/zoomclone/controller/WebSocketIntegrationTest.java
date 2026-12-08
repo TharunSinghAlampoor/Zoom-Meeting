@@ -10,8 +10,11 @@ import com.zoomclone.dto.JoinMeetingResponse;
 import com.zoomclone.dto.MeetingResponse;
 import com.zoomclone.dto.RegisterRequest;
 import com.zoomclone.dto.SignalMessage;
+import com.zoomclone.entity.MeetingParticipant;
+import com.zoomclone.repository.MeetingParticipantRepository;
 import com.zoomclone.repository.MeetingRepository;
 import com.zoomclone.repository.UserRepository;
+import com.zoomclone.service.SignalingService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
@@ -59,6 +63,12 @@ class WebSocketIntegrationTest {
 
     @Autowired
     private MeetingRepository meetingRepository;
+
+    @Autowired
+    private MeetingParticipantRepository participantRepository;
+
+    @Autowired
+    private SignalingService signalingService;
 
     @Autowired
     private UserRepository userRepository;
@@ -185,6 +195,32 @@ class WebSocketIntegrationTest {
         } finally {
             hostSession.disconnect();
             guestSession.disconnect();
+            long deadline = System.currentTimeMillis() + 3000;
+            while (System.currentTimeMillis() < deadline) {
+                boolean roomEmpty = signalingService.getRoom(code).isEmpty();
+                boolean guestLeft = participantRepository.findById(guestJoin.getParticipantId())
+                        .map(p -> p.getStatus() == MeetingParticipant.Status.LEFT)
+                        .orElse(false);
+                boolean hostLeft = participantRepository.findById(hostJoin.getParticipantId())
+                        .map(p -> p.getStatus() == MeetingParticipant.Status.LEFT)
+                        .orElse(false);
+                if (roomEmpty && guestLeft && hostLeft) {
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            stompClient.stop();
+        }
+    }
+
+    @Test
+    void connect_withInvalidToken_isRejected() {
+        WebSocketStompClient stompClient = createStompClient();
+        String wsUrl = "http://localhost:" + port + "/ws";
+        try {
+            assertThatThrownBy(() -> connectSession(stompClient, wsUrl, "invalid.jwt.token"))
+                    .isInstanceOf(Exception.class);
+        } finally {
             stompClient.stop();
         }
     }

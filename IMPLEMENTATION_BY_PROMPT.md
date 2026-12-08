@@ -1,6 +1,6 @@
 # Zoom Clone Backend — Complete Point-by-Point, Theoretical & Mermaid Guide
 
-**Stack:** Java 21, Spring Boot 3.3.5, MySQL 8, Flyway, JWT (`jjwt` 0.12.6), Maven, BCrypt, Spring Security, Spring WebSocket (STOMP + SockJS), Lombok.
+**Stack:** Java 21, Spring Boot 3.3.5, MySQL 8, Flyway, JWT (`jjwt` 0.12.6), Maven, BCrypt, Spring Security, Spring WebSocket (STOMP + SockJS), Springdoc OpenAPI (Swagger UI 2.6.0), Lombok.
 
 ---
 
@@ -24,8 +24,9 @@ flowchart TB
         WsFilter["StompAuthChannelInterceptor (/ws CONNECT & SEND guard)"]
     end
 
-    subgraph ControllerTier ["3. Controller Tier (Mapping Only)"]
+    subgraph ControllerTier ["3. Controller & Docs Tier"]
         Health["HealthController (/api/health)"]
+        Swagger["OpenApiConfig (/swagger-ui.html)"]
         AuthC["AuthController (/api/auth/*)"]
         MeetC["MeetingController (/api/meetings/*)"]
         SigC["SignalingController (/app/room/*)"]
@@ -46,6 +47,7 @@ flowchart TB
     Browser -->|"HTTP REST"| HttpFilter
     Browser -->|"SockJS / STOMP"| WsFilter
     HttpFilter --> Health
+    HttpFilter --> Swagger
     HttpFilter --> AuthC
     HttpFilter --> MeetC
     WsFilter --> SigC
@@ -80,8 +82,9 @@ flowchart TB
 2. **`Zoom-Clone/backend/pom.xml`**:
    - Parent: `org.springframework.boot:spring-boot-starter-parent:3.3.5`.
    - Properties: `<java.version>21</java.version>`, `<jjwt.version>0.12.6</jjwt.version>`.
-   - Starters/Libraries: `spring-boot-starter-web`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `spring-boot-starter-security`, `spring-boot-starter-websocket`, `spring-boot-starter-actuator`, `flyway-core`, `flyway-mysql`, `mysql-connector-j` (runtime), `jjwt-api`/`jjwt-impl`/`jjwt-jackson` (`0.12.6`), `lombok` (optional), `spring-boot-starter-test` (test), `spring-security-test` (test).
-   - Plugins: `maven-compiler-plugin` (Lombok `annotationProcessorPaths`), `maven-surefire-plugin` (includes `*IT.java` + JDK 21 agent flags), `spring-boot-maven-plugin` (excludes Lombok).
+   - Starters/Libraries: `spring-boot-starter-web`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `spring-boot-starter-security`, `spring-boot-starter-websocket`, `spring-boot-starter-actuator`, `springdoc-openapi-starter-webmvc-ui` (`2.6.0`), `flyway-core`, `flyway-mysql`, `mysql-connector-j` (runtime), `jjwt-api`/`jjwt-impl`/`jjwt-jackson` (`0.12.6`), `lombok` (optional), `spring-boot-starter-test` (test), `spring-security-test` (test).
+   - Plugins: `maven-compiler-plugin` (Lombok `annotationProcessorPaths`), `maven-surefire-plugin` (includes `*IT.java` + JDK 21 agent flags), `spring-boot-maven-plugin` (`-Dspring.profiles.default=dev` for `mvn spring-boot:run`, excludes Lombok).
+   - **`Zoom-Clone/database/schema.sql`**: Standalone MySQL schema script creating the `Zoom` database and all 5 tables (`V1` + `V2` combined) for direct execution in MySQL Workbench / CLI.
 3. **`application.yml`**:
    - `server.port: ${PORT:8080}`.
    - `spring.datasource`: `${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, `com.mysql.cj.jdbc.Driver`.
@@ -194,7 +197,8 @@ erDiagram
    - Reads `Authorization: Bearer <token>`, extracts `Long userId` via `jwtUtil.extractUserId(token)`, sets `UsernamePasswordAuthenticationToken(userId, null, Collections.emptyList())` into `SecurityContextHolder`, and clears context on `JwtException | IllegalArgumentException`.
 3. **`SecurityConfig.java` (`com.zoomclone.config`)**:
    - Stateless sessions, CSRF disabled, CORS allowing `app.cors.allowed-origins` (`GET, POST, PUT, PATCH, DELETE, OPTIONS`, `allowCredentials = true`, `maxAge = 3600`), `BCryptPasswordEncoder` bean, `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)`.
-   - Public routes: `/api/auth/**` (except `GET /api/auth/me` which is authenticated), `/api/health`, `/actuator/health/**`, `/ws/**`, `GET /api/meetings/*` (except `GET /api/meetings/mine`), `POST /api/meetings/*/join`. All other endpoints require authentication.
+   - Public routes: `/api/auth/**` (except `GET /api/auth/me` which is authenticated), `/api/health`, `/actuator/health/**`, `/ws/**`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`, `GET /api/meetings/*` (except `GET /api/meetings/mine`), `POST /api/meetings/*/join`. All other endpoints require authentication.
+   - `OpenApiConfig.java`: configures Swagger UI (`bearerAuth` HTTP Bearer JWT scheme) and hides `Authentication` wrapper parameters from endpoint docs.
 4. **Auth DTOs (`com.zoomclone.dto`)**:
    - `RegisterRequest`: `name` (`@NotBlank`, max 100), `email` (`@NotBlank`, `@Email`, max 255), `password` (`@NotBlank`, min 8, max 100).
    - `LoginRequest`: `email` (`@NotBlank`, `@Email`), `password` (`@NotBlank`).
@@ -377,9 +381,9 @@ flowchart TD
    - `@MessageExceptionHandler` -> sends signaling errors to `/user/queue/errors`.
 5. **Step 4 Tests**:
    - `RoomTest.java` (2 tests): peer tracking & empty room detection; media state, hand-raise, `muteAllExcept`, co-host promotion.
-   - `SignalingServiceTest.java` (6 Mockito tests): `PARTICIPANT` host-action denial, `ADMIT`/`DENY` `WAITING`-only guard, `CO_HOST` `LOCK`, SDP pass-through relay with server `fromId`, private vs public chat persistence/routing, `SessionDisconnectEvent` `LEFT` + empty-room removal.
+   - `SignalingServiceTest.java` (8 Mockito tests): `PARTICIPANT` host-action denial, `ADMIT`/`DENY` `WAITING`-only guard, `CO_HOST` `LOCK`, SDP pass-through relay with server `fromId`, private vs public chat persistence/routing, `SessionDisconnectEvent` `LEFT` + empty-room removal, explicit `leaveRoom` DB `LEFT` + partial room retention, and reaction/raise-hand/media-state room updates & broadcasts.
    - `StompAuthChannelInterceptorTest.java` (4 Mockito tests): invalid/missing token rejection, `join` & `access` token `Principal = participantId`, `meetingCode` mismatch & `WAITING` `SEND` rejection.
-   - `WebSocketIntegrationTest.java` (1 `@SpringBootTest(RANDOM_PORT)` + `SockJsClient` + `WebSocketStompClient` test on `dev` profile): connects two users, joins room, relays `offer`, verifies target receives it on `/user/queue/signal` with `fromId`.
+   - `WebSocketIntegrationTest.java` (2 `@SpringBootTest(RANDOM_PORT)` + `SockJsClient` + `WebSocketStompClient` tests on `dev` profile): connects two users, joins room, relays `offer`, verifies target receives it on `/user/queue/signal` with `fromId` and disconnect marks `LEFT` in DB; plus invalid-token STOMP `CONNECT` rejection.
 
 ### STOMP Security & Routing Architecture
 
@@ -454,7 +458,8 @@ sequenceDiagram
 
 | Check | Result | Details |
 | --- | --- | --- |
-| Maven Compilation (`release 21`) | Passed | `45` main Java files + `8` test files compiled with `0` errors |
-| Unit Tests | **25 / 25 Passed** | `StompAuthChannelInterceptorTest` (4), `AuthServiceTest` (6), `MeetingServiceTest` (7), `RoomTest` (2), `SignalingServiceTest` (6) |
-| Integration Tests (`dev` profile) | Blocked on MySQL Setup | `AuthIntegrationTest` (4), `MeetingControllerIT` (3), `WebSocketIntegrationTest` (1) require MySQL `zoomclone` DB and `'zoom'@'localhost'` user provisioned |
-| IDE Configuration | Configured | `.vscode/settings.json` sets `"java.compile.nullAnalysis.mode": "disabled"` and `"java.configuration.updateBuildConfiguration": "automatic"` |
+| Maven Compilation (`release 21`) | **Passed** | `46` main Java files + `8` test files compiled with `0` errors |
+| Full Suite (`mvn clean test`) | **36 / 36 Passed** | `AuthIntegrationTest` (4), `MeetingControllerIT` (3), `WebSocketIntegrationTest` (2), `StompAuthChannelInterceptorTest` (4), `AuthServiceTest` (6), `MeetingServiceTest` (7), `RoomTest` (2), `SignalingServiceTest` (8) |
+| Flyway & Hibernate Validation | **Passed** | Applied `V1` + `V2` against MySQL 8.0 (`ddl-auto: validate` passed with zero mismatches) |
+| Live Runtime & Swagger UI | **Verified** | `mvn spring-boot:run` starts on port `8080` (`dev` profile default); `/api/health` (`200`), all Auth/Meeting REST endpoints, and `/swagger-ui.html` (`200` on `/swagger-ui/index.html`, `/v3/api-docs`) verified |
+| IDE Configuration | **Configured** | `.vscode/settings.json` sets `"java.compile.nullAnalysis.mode": "disabled"` and `"java.configuration.updateBuildConfiguration": "automatic"` |

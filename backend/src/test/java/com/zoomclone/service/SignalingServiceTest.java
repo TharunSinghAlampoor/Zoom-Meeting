@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zoomclone.dto.ChatMessageRequest;
 import com.zoomclone.dto.ChatMessageResponse;
 import com.zoomclone.dto.HostActionRequest;
+import com.zoomclone.dto.MediaStateRequest;
+import com.zoomclone.dto.RaiseHandRequest;
+import com.zoomclone.dto.ReactionRequest;
+import com.zoomclone.dto.RoomEventResponse;
 import com.zoomclone.dto.SignalMessage;
 import com.zoomclone.entity.ChatMessage;
 import com.zoomclone.entity.Meeting;
@@ -246,5 +250,52 @@ class SignalingServiceTest {
         assertThat(guestParticipant.getLeftAt()).isNotNull();
         verify(participantRepository).save(guestParticipant);
         verify(messagingTemplate).convertAndSend(eq("/topic/room/" + CODE + "/participants"), eq(List.of()));
+    }
+
+    @Test
+    void leaveRoom_removesParticipantBroadcastsAndMarksLeftInDb() {
+        when(participantRepository.findByIdAndMeetingMeetingCode(100L, CODE))
+                .thenReturn(Optional.of(hostParticipant));
+        when(participantRepository.findByIdAndMeetingMeetingCode(200L, CODE))
+                .thenReturn(Optional.of(guestParticipant));
+
+        StompPrincipal hostPrincipal = new StompPrincipal(100L, 1L, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+        StompPrincipal guestPrincipal = new StompPrincipal(200L, null, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+
+        signalingService.joinRoom(CODE, hostPrincipal, "sess-1");
+        signalingService.joinRoom(CODE, guestPrincipal, "sess-2");
+
+        signalingService.leaveRoom(CODE, guestPrincipal, "sess-2");
+
+        assertThat(guestParticipant.getStatus()).isEqualTo(MeetingParticipant.Status.LEFT);
+        assertThat(guestParticipant.getLeftAt()).isNotNull();
+        verify(participantRepository).save(guestParticipant);
+        assertThat(signalingService.getRoom(CODE)).isPresent();
+        assertThat(signalingService.getRoom(CODE).get().getParticipants()).hasSize(1);
+    }
+
+    @Test
+    void reaction_raiseHand_and_mediaState_updateRoomAndBroadcastToTopic() {
+        when(participantRepository.findByIdAndMeetingMeetingCode(200L, CODE))
+                .thenReturn(Optional.of(guestParticipant));
+
+        StompPrincipal guestPrincipal = new StompPrincipal(200L, null, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+        signalingService.joinRoom(CODE, guestPrincipal, "sess-2");
+
+        signalingService.sendReaction(CODE, guestPrincipal, new ReactionRequest("thumbs-up"));
+        signalingService.raiseHand(CODE, guestPrincipal, new RaiseHandRequest(true));
+        signalingService.updateMediaState(CODE, guestPrincipal, new MediaStateRequest(false, false));
+
+        var roomParticipant = signalingService.getRoom(CODE).orElseThrow().getParticipant(200L).orElseThrow();
+        assertThat(roomParticipant.isHandRaised()).isTrue();
+        assertThat(roomParticipant.isMicEnabled()).isFalse();
+        assertThat(roomParticipant.isCameraEnabled()).isFalse();
+
+        ArgumentCaptor<RoomEventResponse> eventCaptor = ArgumentCaptor.forClass(RoomEventResponse.class);
+        verify(messagingTemplate, org.mockito.Mockito.times(3))
+                .convertAndSend(eq("/topic/room/" + CODE), eventCaptor.capture());
+        assertThat(eventCaptor.getAllValues())
+                .extracting(RoomEventResponse::getType)
+                .containsExactly("REACTION", "RAISE_HAND", "MEDIA_STATE");
     }
 }
