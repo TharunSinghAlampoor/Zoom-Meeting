@@ -1,98 +1,110 @@
-# Zoom Clone — Complete Pin-to-Pin Implementation, Theory & Diagram Guide
+# Zoom Clone — Full-Stack Video Conferencing Platform
 
-**Stack:** Java `21`, Spring Boot `3.3.5`, MySQL `8.0`, Flyway (`V1`–`V4`), JWT (`jjwt` `0.12.6`), LiveKit (`io.livekit:livekit-server` `0.17.1` & `livekit-client` `^2.26.3`), Maven, BCrypt, Spring Security (`STATELESS`), Spring WebSocket (STOMP + SockJS), Springdoc OpenAPI (`2.6.0`), Lombok, React `18.3.1`, Vite `6.0.3`, React Router DOM `6.28.0`, Axios `1.7.9`, Tailwind CSS `3.4.17`, `@stomp/stompjs` `7.0.0`, `sockjs-client` `1.6.1`.
+Real-time video conferencing web application built with **Java 21 + Spring Boot 3.3.5 + MySQL 8 + Flyway** on the backend, **React 18 + Vite 6 + Tailwind CSS 3** on the frontend, and dual-plane signaling & media transport powered by **STOMP over SockJS + WebRTC Mesh + LiveKit SFU** (`<= 4` peers P2P mesh, `> 4` peers automatic SFU upgrade).
 
-**Codebase Footprint:** `74` main Java classes, `11` Java test suites (`44` tests), `4` Flyway migrations, `35` frontend source files (`src/`).
+---
+
+## Technology Stack
+
+| Layer | Technologies & Exact Versions |
+| --- | --- |
+| **Backend Core** | Java 21, Spring Boot `3.3.5` (Web, Validation, Security, Data JPA, WebSocket, Actuator), Lombok |
+| **Database & Migrations** | MySQL `8.0`, Flyway Core & Flyway MySQL (`V1`–`V7`), Hibernate `ddl-auto: validate`, `open-in-view: false` |
+| **Authentication & Security** | Spring Security (`STATELESS`), BCrypt, `jjwt` `0.12.6` (HS256 `access` 24h, `refresh` 7d, `join` 2h) |
+| **Media Plane & Recording** | Peer-to-Peer WebRTC Mesh (`<= 4` peers), LiveKit SFU (`io.livekit:livekit-server` `0.17.1`, `livekit-client` `^2.26.3`), LiveKit Egress + Webhook Verification (`MP4` to Cloudflare R2 via AWS S3 SDK `2.29.51`), optional `ffmpeg`, browser `MediaRecorder` WebM upload |
+| **API Docs** | `springdoc-openapi-starter-webmvc-ui` `2.6.0` (`/swagger-ui.html`, `/v3/api-docs`) |
+| **Frontend Core** | React `18.3.1`, React Router DOM `6.28.0`, Axios `1.7.9`, `@stomp/stompjs` `7.0.0`, `sockjs-client` `1.6.1`, `video.js` `^8.24.2`, Vite `6.0.3`, Tailwind CSS `3.4.17` (`darkMode: 'class'`) |
+| **Containerization** | Docker Compose (`mysql:8.0` healthchecked), Multi-stage Backend `Dockerfile` (`maven:3.9.9-eclipse-temurin-21` -> `eclipse-temurin:21-jre-alpine`) |
 
 ---
 
 ## High-Level System Architecture
 
-### Architectural Theory
+### Theoretical Overview
 
-The platform enforces a clean separation across **control-plane REST APIs**, **stateful STOMP signaling**, and a **hybrid WebRTC Mesh / LiveKit SFU media plane**:
-
-1. **Strict Controller-Service-Repository Boundaries:**
-   - **Controllers** bind HTTP/STOMP inputs, enforce Jakarta Bean Validation (`@Valid`), extract security context (`SecurityUtils`, `MeetingAccessHelper`, `StompPrincipal`), and delegate immediately.
-   - **Services** own business invariants and DTO mapping inside `@Transactional` boundaries (`spring.jpa.open-in-view: false` closes DB sessions before JSON serialization, preventing lazy-loading errors and connection pool starvation).
-   - **Repositories** (`11` Spring Data JPA interfaces over `11` MySQL tables) execute targeted JPQL/native queries validated at startup by Hibernate `ddl-auto: validate` against Flyway migrations `V1`–`V4`.
-2. **Three-Token Cryptographic Isolation (`JwtUtil`):**
-   - `typ="access"` (`24h`): issued on login for HTTP REST and account management.
-   - `typ="refresh"` (`7d`, UUID `jti`): SHA-256 hashed and stored in `refresh_tokens` for session continuity.
-   - `typ="join"` (`2h`, claims `sub=participantId`, `meetingCode`, `role`): kept **strictly in React memory**, accepted on STOMP `/ws` and in-room meeting APIs (`/livekit-token`, `/chat`, `/breakout-rooms`, `/polls`), and rejected on `/api/auth/me` or `/api/meetings/mine`.
-3. **Dual-Plane Media Scaling:** Small dev rooms (`<= 4` peers) use peer-to-peer WebRTC (`useWebRTC`), minimizing server media bandwidth. Crossing `sfu-threshold = 4` (5th participant) triggers LiveKit room creation and broadcasts `MEDIA_MODE_SWITCH` so peers `1..4` exchange `joinToken` for LiveKit tokens cleanly mid-call.
+1. **Control-Plane / Media-Plane Separation:**
+   - **Control Plane (HTTP REST + STOMP over SockJS):** Owns user registration/login, meeting CRUD, waiting room admission queues, peer discovery, chat persistence (group & 1-on-1 DMs), live reactions, raised hands, breakout rooms, live polls, recording metadata, and host moderation.
+   - **Media Plane (Hybrid Mesh + LiveKit SFU):** Keeps small dev rooms (`<= 4` admitted participants in `mesh` mode) peer-to-peer over WebRTC (`RTCPeerConnection` + Perfect Negotiation) and transparently upgrades rooms to **LiveKit SFU** once the 5th participant joins (or starts directly in `sfu` mode in production).
+2. **Three-Token Strict Security Isolation (`JwtUtil`, `JwtAuthFilter`, `StompAuthChannelInterceptor`):**
+   - `typ="access"` (`24h`): authenticates REST APIs (`/api/auth/me`, `/api/meetings/mine`, `/api/recordings/mine`, host endpoints).
+   - `typ="refresh"` (`7d` with UUID `jti`): SHA-256 hashed (`token_hash`) and persisted in `refresh_tokens` on login.
+   - `typ="join"` (`2h`, bound to `participantId`, `meetingCode`, `role`): stored **strictly in React memory** on the client and accepted for STOMP `/ws` frames, `/api/meetings/{code}/livekit-token`, chat history, breakout views, and poll voting, while **rejected** by HTTP account endpoints.
+3. **Layered Clean Architecture:** Controllers validate DTOs and resolve caller context via `SecurityUtils` or `MeetingAccessHelper`; Services execute business rules inside `@Transactional` boundaries; Repositories abstract persistence over Flyway-managed MySQL tables.
 
 ```mermaid
 flowchart TB
-    subgraph ClientTier ["1. Client Tier (React 18 + Vite :3000)"]
-        Router["App.jsx Routes (login, register, dashboard, schedule, join, meeting/:code)"]
-        Context["ThemeContext + ToastContext + AuthContext"]
-        Hooks["useAuth + useMediaDevices + useSignaling + useWebRTC + useMeetingRecorder"]
+    subgraph ClientTier ["1. Client Tier (React 18 + Vite SPA :3000)"]
+        SPA["UI Pages (Login, Register, Dashboard, Schedule, Join, Meeting)"]
+        Hooks["Hooks (useAuth, useMediaDevices, useSignaling, useWebRTC, useMeetingRecorder)"]
+        Ctx["Contexts (AuthContext, ThemeContext, ToastContext)"]
     end
 
-    subgraph MediaTier ["2. Media & Recording Storage Plane"]
-        Mesh["WebRTC Mesh (1..4 Peers, STUN/TURN)"]
-        LiveKit["LiveKit SFU Server (WSS Video, Audio & Screen Tracks)"]
-        Storage["S3/R2/B2 Egress Bucket OR Local Disk (./recordings)"]
+    subgraph MediaTier ["2. Media & Storage Plane"]
+        P2PMesh["WebRTC P2P Mesh (1 to 4 Peers, STUN / TURN)"]
+        LiveKitSFU["LiveKit SFU Server (WSS Media + Dual Screen Track, 50+ Peers)"]
+        S3Storage["S3 / R2 / B2 Egress OR Local Disk (./recordings)"]
     end
 
-    subgraph SecurityTier ["3. Security & Transport Gates (:8080)"]
-        HttpGate["JwtAuthFilter + SecurityConfig (/error & public routes permitted)"]
-        WsGate["StompAuthChannelInterceptor (/ws CONNECT & SEND /app/room guard)"]
+    subgraph SecurityTier ["3. Security & Protocol Gates (:8080)"]
+        HttpFilter["JwtAuthFilter (Bearer access JWT + SecurityConfig /error permitAll)"]
+        WsFilter["StompAuthChannelInterceptor (CONNECT JWT + SEND ADMITTED guard)"]
     end
 
-    subgraph ControllerTier ["4. Controller, Docs & Health Tier"]
+    subgraph ControllerTier ["4. REST, STOMP, Health & Docs Tier"]
         AuthC["AuthController (/api/auth/*)"]
         MeetC["MeetingController (/api/meetings/*)"]
-        RecC["RecordingController (/api/meetings/*/recording/*, /api/recordings/*)"]
+        RecC["RecordingController (/api/meetings/*/recordings/*, /api/recordings/*)"]
+        WebC["WebhookController (/api/webhooks/livekit)"]
         BrkC["BreakoutController (/api/meetings/*/breakout-rooms/*)"]
-        PollC["PollController (/api/meetings/*/polls/*)"]
+        PollC["PollController (/api/meetings/*/polls, /api/polls/*)"]
         SigC["SignalingController (/app/room/*)"]
-        Ops["HealthController, LiveKitHealthIndicator & OpenApiConfig"]
+        ObsC["HealthController, LiveKitHealthIndicator & OpenApiConfig"]
     end
 
-    subgraph ServiceTier ["5. Transactional Service & Room Registry Tier"]
+    subgraph ServiceTier ["5. Transactional Service & Room State Tier"]
         AuthS["AuthService"]
         MeetS["MeetingService + MeetingAccessHelper"]
-        RecS["RecordingService (EgressServiceClient + Local Stream/Upload)"]
-        BrkS["BreakoutService"]
-        PollS["PollService (Aggregation + CSV)"]
-        SigS["SignalingService + ConcurrentHashMap Room Registry"]
-        LKS["LiveKitService (RoomServiceClient + AccessToken)"]
+        RecS["RecordingService (EgressServiceClient + R2StorageClient + WebhookReceiver)"]
+        BrkS["BreakoutService (LiveKit Room Create/Delete/Data + Private Assignment)"]
+        PollS["PollService (Duplicate Guard + Host Results + /topic/room/poll + CSV)"]
+        SigS["SignalingService (RoomEventPublisher + ConcurrentHashMap Room Registry)"]
+        LKS["LiveKitService (RoomServiceClient + AccessToken + sendData)"]
     end
 
     subgraph DataTier ["6. Persistence Tier"]
-        Repos["11 JPA Repositories"]
-        MySQL[("MySQL 8.0 + Flyway V1, V2, V3 & V4")]
+        Repos["11 Spring Data JPA Repositories"]
+        MySQL[("MySQL 8.0 + Flyway V1 to V7")]
     end
 
-    Router --> Context
-    Context --> Hooks
-    Hooks -->|"Axios Bearer REST"| HttpGate
-    Hooks -->|"SockJS / STOMP"| WsGate
-    Hooks <-->|"P2P Mesh"| Mesh
-    Hooks <-->|"livekit-client WSS"| LiveKit
+    SPA --> Hooks
+    Hooks --> Ctx
+    Hooks -->|"HTTPS / Axios REST"| HttpFilter
+    Hooks -->|"SockJS / STOMP WebSocket"| WsFilter
+    Hooks <-->|"Mesh RTCPeerConnection"| P2PMesh
+    Hooks <-->|"livekit-client WSS"| LiveKitSFU
 
-    HttpGate --> AuthC
-    HttpGate --> MeetC
-    HttpGate --> RecC
-    HttpGate --> BrkC
-    HttpGate --> PollC
-    HttpGate --> Ops
-    WsGate --> SigC
+    HttpFilter --> AuthC
+    HttpFilter --> MeetC
+    HttpFilter --> RecC
+    HttpFilter --> WebC
+    HttpFilter --> BrkC
+    HttpFilter --> PollC
+    HttpFilter --> ObsC
+    WsFilter --> SigC
 
     AuthC --> AuthS
     MeetC --> MeetS
     MeetC --> LKS
     RecC --> RecS
+    WebC --> RecS
     BrkC --> BrkS
     PollC --> PollS
     SigC --> SigS
-    Ops --> LKS
+    ObsC --> LKS
 
-    LKS -->|"Room Lifecycle"| LiveKit
-    RecS -->|"Start/Stop Egress"| LiveKit
-    RecS <-->|"MP4 / WebM Media"| Storage
+    LKS -->|"Room Create / Delete"| LiveKitSFU
+    RecS -->|"Start / Stop Egress"| LiveKitSFU
+    RecS <-->|"MP4 / WebM Media"| S3Storage
 
     AuthS --> Repos
     MeetS --> Repos
@@ -105,42 +117,13 @@ flowchart TB
 
 ---
 
-## Prompt 1 — Steps 1 & 2: Project Skeleton, Database Schema & JWT Auth
+## Complete Database Schema (Flyway `V1`–`V7`)
 
-### Step 1: Skeleton and Database — Theory & Pin-to-Pin Implementation
+### Schema Design Principles
 
-#### Theoretical Deep Dive
-1. **Containerized Database Parity (`docker-compose.yml`):** Pins `mysql:8.0` with a persistent named volume (`mysql_data`) and `mysqladmin ping` healthcheck so every developer and integration test suite runs against identical MySQL collation (`utf8mb4_unicode_ci`) and `ENUM` behavior.
-2. **Twelve-Factor Config (`application.yml` vs `application-dev.yml`):** Production properties pull from environment variables (`${DB_URL}`, `${JWT_SECRET}`, etc.), while `spring-boot-maven-plugin` defaults to `-Dspring.profiles.default=dev` for local runs (`application-dev.yml`).
-3. **Immutable Flyway Migrations + Startup Schema Validation (`ddl-auto: validate`):** Flyway owns every DDL statement sequentially (`V1` -> `V2` -> `V3` -> `V4`). Never mutating old migrations avoids checksum mismatches; Hibernate strictly validates Java entities against live tables on boot.
-4. **Guest-Safe Nullable Foreign Keys:** `meeting_participants.user_id`, `chat_messages.sender_id`, and `recordings.recorded_by` permit `NULL` (`ON DELETE SET NULL`), allowing anonymous browser guests to participate, chat, and vote cleanly.
-5. **Minimal Production Runtime Image (`backend/Dockerfile`):** Multi-stage build compiles with `maven:3.9.9-eclipse-temurin-21` and copies only the fat JAR into `eclipse-temurin:21-jre-alpine`, keeping Maven caches and source code out of production containers.
-
-#### Pin-to-Pin Implementation Details (Step 1)
-1. **[docker-compose.yml](file:///d:/Zoom%20Clone/Zoom-Clone/docker-compose.yml):**
-   - Service `mysql` (`mysql:8.0`, container `zoomclone-mysql`, port `3306:3306`), DB `zoomclone`, user `zoom`/`zoompass`, root `rootpass`, volume `mysql_data:/var/lib/mysql`, healthcheck every `5s` (`retries: 10`, `start_period: 10s`).
-2. **[backend/pom.xml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/pom.xml):**
-   - Parent `spring-boot-starter-parent:3.3.5`, `<java.version>21</java.version>`, `<jjwt.version>0.12.6</jjwt.version>`.
-   - Dependencies: `web`, `data-jpa`, `validation`, `security`, `websocket`, `actuator`, `springdoc-openapi-starter-webmvc-ui:2.6.0`, `flyway-core`, `flyway-mysql`, `mysql-connector-j`, `jjwt-{api,impl,jackson}`, `io.livekit:livekit-server:0.17.1`, `lombok`, `spring-boot-starter-test`, `spring-security-test`.
-   - `maven-surefire-plugin`: configured with `<include>**/*IT.java</include>` and JDK 21 `-XX:+EnableDynamicAgentLoading -Xshare:off`.
-3. **[application.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application.yml) & [application-dev.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application-dev.yml):**
-   - `server.port: ${PORT:8080}`, `spring.servlet.multipart.max-file-size/max-request-size: 250MB`, `open-in-view: false`, `ddl-auto: validate`.
-   - Dev profile binds `jdbc:mysql://localhost:3306/zoomclone?...`, 62-byte `app.jwt.secret`, `expiration-ms: 86400000` (24h), `refresh-expiration-ms: 604800000` (7d), `allowed-origins: http://localhost:3000`.
-4. **Flyway Migrations & Combined Standalone Script ([database/schema.sql](file:///d:/Zoom%20Clone/Zoom-Clone/database/schema.sql)):**
-   - [`V1__init_schema.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V1__init_schema.sql): `users`, `meetings`, `meeting_participants`, `chat_messages`, `recordings`.
-   - [`V2__meetings_step3_fields.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V2__meetings_step3_fields.sql): widens `meetings.passcode` (`VARCHAR(255)`), adds `locked` & `duration_minutes`, updates participant status `JOINED` -> `ADMITTED`.
-   - [`V3__refresh_tokens.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V3__refresh_tokens.sql): creates `refresh_tokens` (`token_hash` unique 64-char SHA-256 hex, `expires_at`, `revoked`, `idx_rt_user_revoked`).
-   - [`V4__step7_8_features.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V4__step7_8_features.sql): adds participant DM columns on `chat_messages`, recording metadata columns on `recordings`, and creates `breakout_rooms`, `breakout_assignments`, `polls`, `poll_options`, `poll_votes`.
-5. **Health Probe (`HealthController.java`):** `GET /api/health` -> `200 {"status": "UP"}`.
-
-#### Migration Progression & Complete 11-Table ER Diagram (`V1`–`V4`)
-
-```mermaid
-flowchart LR
-    V1["V1__init_schema.sql (users, meetings, meeting_participants, chat_messages, recordings)"] --> V2["V2__meetings_step3_fields.sql (+locked, +duration_minutes, ADMITTED status)"]
-    V2 --> V3["V3__refresh_tokens.sql (+refresh_tokens SHA-256 table)"]
-    V3 --> V4["V4__step7_8_features.sql (+breakout_rooms, +breakout_assignments, +polls, +poll_options, +poll_votes, +chat/recording cols)"]
-```
+- **Schema-First Governance:** Flyway runs [`V1__init_schema.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V1__init_schema.sql), [`V2__meetings_step3_fields.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V2__meetings_step3_fields.sql), [`V3__refresh_tokens.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V3__refresh_tokens.sql), [`V4__step7_8_features.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V4__step7_8_features.sql), [`V5__step8a_cloud_recording.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V5__step8a_cloud_recording.sql), [`V6__step8b_breakout_rooms.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V6__step8b_breakout_rooms.sql), and [`V7__step8c_polls.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V7__step8c_polls.sql) (mirrored in [`database/schema.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/database/schema.sql) for standalone MySQL execution).
+- **Guest Support Without Foreign-Key Violation:** `meeting_participants.user_id`, `chat_messages.sender_id`, and `recordings.recorded_by` are nullable (`ON DELETE SET NULL`), while `sender_participant_id` and `recipient_participant_id` track participant-level direct messages even for unauthenticated guests.
+- **Database Integrity Constraints:** Unique keys prevent duplicate emails (`uk_users_email`), meeting codes (`uk_meetings_code`), refresh token hashes (`uk_refresh_tokens_hash`), duplicate breakout assignments (`uk_ba_participant`), and duplicate poll option votes (`uk_pv_vote`).
 
 ```mermaid
 erDiagram
@@ -196,6 +179,8 @@ erDiagram
         int duration_minutes
         timestamp started_at
         timestamp ended_at
+        timestamp created_at
+        timestamp updated_at
     }
 
     MEETING_PARTICIPANTS {
@@ -233,6 +218,7 @@ erDiagram
         varchar mime_type
         enum status
         varchar mode
+        varchar error_message
         timestamp started_at
         timestamp ended_at
     }
@@ -242,8 +228,10 @@ erDiagram
         bigint meeting_id FK
         int room_index
         varchar name
+        varchar livekit_room_name
         enum status
         timestamp created_at
+        timestamp closed_at
     }
 
     BREAKOUT_ASSIGNMENTS {
@@ -256,11 +244,14 @@ erDiagram
     POLLS {
         bigint id PK
         bigint meeting_id FK
+        bigint created_by FK
         bigint created_by_participant_id
         varchar question
+        enum type
         boolean allow_multiple
         enum status
         timestamp created_at
+        timestamp launched_at
         timestamp ended_at
     }
 
@@ -282,475 +273,267 @@ erDiagram
 
 ---
 
-### Step 2: Stateless JWT Auth & Security — Theory & Pin-to-Pin Implementation
+## Core Lifecycle & Protocol Diagrams
 
-#### Theoretical Deep Dive
-1. **Stateless Sessions & Explicit Bearer Auth (`SecurityConfig`):** `SessionCreationPolicy.STATELESS` eliminates sticky server sessions. CSRF is disabled safely because credentials travel via explicit `Authorization: Bearer` headers rather than browser cookies.
-2. **Registration Without Implicit Token Issuance (`AuthService.register`):** `POST /api/auth/register` validates inputs, hashes passwords with `BCryptPasswordEncoder`, persists `User`, and returns `201 Created` `UserResponse` with **no tokens**, enforcing explicit credential login afterward.
-3. **Anti-Enumeration Login (`AuthService.login`):** Normalizes emails (`trim().toLowerCase(Locale.ROOT)`) and returns an identical `401 Unauthorized` (`"Invalid email or password"`) on either unknown email or password mismatch.
-4. **Hashed Refresh Token Storage:** On login, a unique `UUID` `jti` refresh JWT (`7d`) is generated alongside the `24h` access JWT. Only its **SHA-256 hex digest (`HexFormat.of().formatHex(...)`)** is written to `refresh_tokens`, so database read compromises never expose usable tokens.
-5. **Strict HS256 Key & Claim Guards (`JwtUtil`, `JwtAuthFilter`):** Constructor enforces `secret.getBytes(UTF_8).length >= 32` (256-bit minimum). `JwtAuthFilter` invokes `jwtUtil.extractUserId(token)` -> `parseAccessClaims(token)` (`typ == "access"`), ensuring refresh and join tokens cannot access REST account APIs.
-
-#### Pin-to-Pin Implementation Details (Step 2)
-1. **[JwtUtil.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/JwtUtil.java):**
-   - Constants: `TOKEN_TYPE_ACCESS = "access"`, `TOKEN_TYPE_REFRESH = "refresh"`, `TOKEN_TYPE_JOIN = "join"`, `DEFAULT_ACCESS_EXPIRATION_MS = 24h`, `DEFAULT_REFRESH_EXPIRATION_MS = 7d`, `JOIN_TOKEN_EXPIRATION_MS = 2h`.
-   - Separate parsers: `parseAccessClaims`, `parseRefreshClaims`, `parseJoinClaims`, `parseWebSocketToken`.
-2. **[JwtAuthFilter.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/JwtAuthFilter.java) & [SecurityConfig.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/SecurityConfig.java):**
-   - `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)` ensures clean `401` responses.
-   - Permits `POST /api/auth/{register,login}`, `/api/health`, `/actuator/health/**`, `/ws/**`, `/error`, `/swagger-ui/**`, `/v3/api-docs/**`, public meeting metadata/join/in-call room read/vote endpoints; enforces `.authenticated()` on `/api/auth/me`, `/api/meetings/mine`, `/api/recordings/mine`, `/api/meetings/*/waiting`, and host write endpoints.
-3. **[AuthController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/AuthController.java) & [AuthService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/AuthService.java):**
-   - `POST /api/auth/register` -> `201 Created` `UserResponse` (`409` on duplicate email).
-   - `POST /api/auth/login` -> `200 OK` `AuthResponse` (`accessToken`, `refreshToken`, `tokenType: "Bearer"`, `expiresIn: 86400`, `refreshExpiresIn: 604800`, `user`).
-   - `GET /api/auth/me` -> `200 OK` `UserResponse`.
-4. **`GlobalExceptionHandler.java` & `OpenApiConfig.java`:** Maps validation errors to `{status, error, message, errors, timestamp}` and registers Swagger `bearerAuth`.
-
-#### Authentication & Token Isolation Flow
+### 1. Hybrid Mesh-to-SFU Upgrade (`<= 4` Peers Mesh -> `5th+` LiveKit SFU)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User
-    participant Filter as JwtAuthFilter
-    participant AuthC as AuthController
-    participant AuthS as AuthService
-    participant DB as MySQL (users & refresh_tokens)
-    participant JWT as JwtUtil
+    actor Peers1to4 as Peers 1..4 (Mesh Mode <= 4)
+    participant API as Spring Boot + STOMP Signaling
+    participant LK as LiveKit SFU Room (meetingCode)
+    actor Peer5Plus as Peers 5+ (> sfu-threshold)
 
-    Note over User,JWT: 1. Registration (No Tokens Returned)
-    User->>AuthC: POST /api/auth/register (name, email, password)
-    AuthC->>AuthS: register(request)
-    AuthS->>DB: existsByEmail(normalizedEmail)
-    alt Already exists
-        AuthS-->>User: 409 Conflict
-    else New email
-        AuthS->>DB: save User (BCrypt passwordHash)
-        AuthS-->>User: 201 Created (UserResponse only)
-    end
+    Peers1to4->>API: POST /api/meetings/{code}/join
+    API-->>Peers1to4: mediaMode=mesh, joinToken (P2P WebRTC via useWebRTC)
 
-    Note over User,JWT: 2. Login (24h Access JWT + SHA-256 Persisted Refresh Token)
-    User->>AuthC: POST /api/auth/login (email, password)
-    AuthC->>AuthS: login(request)
-    AuthS->>DB: findByEmail(normalizedEmail)
-    alt Missing user OR BCrypt mismatch
-        AuthS-->>User: 401 Unauthorized (Invalid email or password)
-    else Valid credentials
-        AuthS->>JWT: generateToken(access 24h) + generateRefreshToken(refresh 7d, jti)
-        AuthS->>DB: save RefreshToken(SHA-256 hex digest)
-        AuthS-->>User: 200 OK AuthResponse
-    end
-
-    Note over User,JWT: 3. Protected REST Request
-    User->>Filter: GET /api/auth/me (Bearer token)
-    Filter->>JWT: parseAccessClaims(token) checks typ == access
-    alt Valid access token
-        Filter->>AuthC: Authentication principal = Long userId
-        AuthC-->>User: 200 OK UserResponse
-    else Missing / expired / refresh / join token
-        Filter-->>User: 401 Unauthorized
-    end
-```
-
----
-
-## Prompt 2 — Step 3: Meetings REST API
-
-### Theoretical Deep Dive
-1. **Non-Predictable Room Codes (`123-456-7890`):** Uses `SecureRandom` with collision checking (`existsByMeetingCode`) instead of auto-increment database IDs in public URLs, eliminating meeting enumeration.
-2. **Prefix-Specific Route Matching Before Wildcards:** In `SecurityConfig`, `/api/meetings/mine` is matched `.authenticated()` above `/api/meetings/*` so Spring Security never treats `"mine"` as a public `{code}`.
-3. **Pagination Without Join Inflation (`MeetingRepository.findAllForUser`):** An `EXISTS` predicate + explicit `countQuery` returns paginated meetings hosted or joined by a user ordered newest-first without multiplying rows per participant record.
-4. **Tri-State Passcode Updating (`UpdateMeetingRequest`):** Distinguishes field omission (`passcodeProvided == false` -> keep existing hash) from explicit null/empty/`clearPasscode: true` (remove passcode) vs new value (BCrypt-hash).
-
-### Pin-to-Pin Implementation Details (Step 3)
-1. **DTO Contracts (`com.zoomclone.dto`):** `CreateMeetingRequest`, `UpdateMeetingRequest`, `JoinMeetingRequest`, `MeetingResponse` (adds `passcodeRequired`, never returns hash), `MeetingPublicResponse`, `JoinMeetingResponse` (returns `joinToken`, `participantId`, `role`, `status`, `meetingStatus`, plus Step 6b `mediaMode`, `livekitToken`, `livekitUrl`), `PagedResponse<T>`.
-2. **All Core Meeting Endpoints ([MeetingController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/MeetingController.java) & `MeetingService.java`):**
-   - `POST /api/meetings` (`auth`): creates `SCHEDULED` meeting + initial `HOST` (`ADMITTED`) participant row -> `201`.
-   - `GET /api/meetings/mine?page=0&size=10` (`auth`): paginated user meetings.
-   - `GET /api/meetings/{code}` (`public`): returns `MeetingPublicResponse` (`404` if not found).
-   - `POST /api/meetings/{code}/join` (`public` or optional `access`): rejects `ENDED` (`410`), `locked` (`423`), bad passcode (`401`), blank guest name (`400`); non-hosts enter `WAITING` if `waitingRoomEnabled`; first `ADMITTED` peer flips meeting `SCHEDULED -> ACTIVE` (`startedAt`); issues 2h `typ=join` JWT.
-   - `GET /api/meetings/{code}/waiting` (`host`): returns `WaitingParticipantDto` list.
-   - `PATCH /api/meetings/{code}` (`host`, `403` otherwise): mutates `title`, passcode, `locked`, `waitingRoomEnabled` and broadcasts `MEETING_UPDATED`.
-   - `POST /api/meetings/{code}/end` (`host`, `403` otherwise): marks meeting `ENDED`, closes active/waiting participants (`LEFT`), deletes LiveKit room, broadcasts `MEETING_ENDED`.
-   - `DELETE /api/meetings/{id}` (`host`, `403` otherwise): returns `204 No Content` only while `SCHEDULED`, else `409 Conflict`.
-
-### Meeting Lifecycle & Join Admission Diagrams
-
-```mermaid
-stateDiagram-v2
-    [*] --> SCHEDULED: POST /api/meetings creates HOST + ADMITTED
-    SCHEDULED --> ACTIVE: First ADMITTED join sets startedAt
-    SCHEDULED --> [*]: DELETE /api/meetings/{id} (204 Host only)
-    SCHEDULED --> ENDED: POST /api/meetings/{code}/end (Host only)
-    ACTIVE --> ENDED: POST /api/meetings/{code}/end (Host only)
-    ENDED --> [*]: Future joins return 410 Gone
-```
-
-```mermaid
-flowchart TD
-    Req["POST /api/meetings/{code}/join"] --> Exists{"Meeting exists?"}
-    Exists -- No --> R404["404 Not Found"]
-    Exists -- Yes --> Ended{"status == ENDED?"}
-    Ended -- Yes --> R410["410 Gone"]
-    Ended -- No --> Locked{"locked == true?"}
-    Locked -- Yes --> R423["423 Locked"]
-    Locked -- No --> Pass{"passcode valid?"}
-    Pass -- No --> R401["401 Unauthorized"]
-    Pass -- Yes --> UserCheck{"Has access JWT?"}
-
-    UserCheck -- Yes --> AuthUser["displayName = user.name, role = HOST if owner else PARTICIPANT"]
-    UserCheck -- No --> GuestCheck{"displayName provided?"}
-    GuestCheck -- No --> R400["400 Bad Request"]
-    GuestCheck -- Yes --> GuestUser["displayName = body, role = PARTICIPANT"]
-
-    AuthUser --> WaitGate{"waitingRoomEnabled AND role != HOST?"}
-    GuestUser --> WaitGate
-    WaitGate -- Yes --> SaveWait["Save participant = WAITING -> WAITING_JOIN broadcast"]
-    WaitGate -- No --> SaveAdmit["Save participant = ADMITTED"]
-    SaveAdmit --> Activate{"Meeting SCHEDULED?"}
-    Activate -- Yes --> MakeActive["Set ACTIVE + startedAt + ensure LiveKit room if sfu"]
-    Activate -- No --> Issue["Issue 2h join JWT (+ LiveKit token if sfu)"]
-    MakeActive --> Issue
-    SaveWait --> Issue
-```
-
----
-
-## Prompt 3 — Step 4: Real-Time WebSocket Signaling (STOMP over SockJS)
-
-### Theoretical Deep Dive
-1. **STOMP Channel Security ([StompAuthChannelInterceptor.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/StompAuthChannelInterceptor.java)):**
-   - **CONNECT Frame:** Parses `Authorization: Bearer <token>` (`access` or `join`), blocks `REMOVED` participants, and sets `StompPrincipal.getName()` to `String.valueOf(participantId)` so Spring's `convertAndSendToUser(targetParticipantId, ...)` delivers messages straight to individual peers.
-   - **SEND Frame (`/app/room/{code}/...`):** Enforces `joinToken.meetingCode == code` and verifies database participant status (`ADMITTED`, plus permitting `/join` re-entry from `LEFT` after transient network drops while strictly blocking `WAITING` and `REMOVED`).
-2. **Thread-Safe In-Memory Presence ([Room.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/Room.java)):** Keeps transient `micEnabled`, `cameraEnabled`, and `handRaised` flags inside `ConcurrentHashMap<String, Room>` with `synchronized` per-room state methods, avoiding high-frequency DB writes while cleaning up empty rooms atomically via `rooms.computeIfPresent(...)`.
-3. **Zero-Trust SDP Relay:** `SignalingService.relaySignal` ignores client-supplied `fromId` and overwrites `fromId` from `StompPrincipal`, preventing peer impersonation while keeping `offer`/`answer`/`ice-candidate` JSON payloads opaque.
-4. **Multi-Session Aware Disconnect Cleanup (`SessionDisconnectEvent`):** Removes a disconnected session only if no other open WebSocket `sessionId` exists for that `(meetingCode, participantId)` pair before transitioning DB status to `LEFT` and broadcasting `/participants`.
-
-### Pin-to-Pin Implementation Details (Step 4)
-- **[WebSocketConfig.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/WebSocketConfig.java):** Registers `/ws` with `.setAllowedOrigins(origins)` + `.withSockJS()`, simple broker `/topic`, `/queue`, prefix `/app`, user prefix `/user`, and registers `StompAuthChannelInterceptor`.
-- **[SignalingController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/SignalingController.java) & [SignalingService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/SignalingService.java):**
-  - `/app/room/{code}/join` -> restores `LEFT` -> `ADMITTED`, adds to `Room`, sends `existingPeers` to `/user/queue/peers`, broadcasts full list to `/topic/room/{code}/participants`.
-  - `/app/room/{code}/leave` -> removes peer, drops empty `Room`, marks `LEFT` + `leftAt`, broadcasts `/participants`.
-  - `/app/room/{code}/signal` -> validates `"offer"|"answer"|"ice-candidate"`, verifies membership, stamps `fromId`, sends to `/user/{targetId}/queue/signal`.
-  - `/app/room/{code}/chat` -> persists `ChatMessage` (with `senderParticipantId` & optional `recipientParticipantId`), sends DM to both recipient & sender `/user/queue/chat`, or public chat to `/topic/room/{code}/chat`.
-  - `/app/room/{code}/{reaction,raise-hand,media-state}` -> mutates `Room` and emits `RoomEventResponse` to `/topic/room/{code}`.
-  - `/app/room/{code}/host-action` -> requires `HOST` or `CO_HOST`; handles `MUTE`, `MUTE_ALL`, `LOWER_ALL_HANDS`, `REMOVE`, `LOCK`, `PROMOTE_CO_HOST`, `ADMIT` (`WAITING` only), `DENY` (`WAITING` only).
-  - `@MessageExceptionHandler` -> forwards error JSON to `/user/queue/errors`.
-
-### STOMP Security & Peer Signaling Diagrams
-
-```mermaid
-flowchart TD
-    Conn["STOMP CONNECT (Bearer access or join JWT)"] --> ValidJWT{"Valid token AND not REMOVED?"}
-    ValidJWT -- No --> RejectC["MessageDeliveryException"]
-    ValidJWT -- Yes --> BindP["StompPrincipal (name = participantId)"]
-
-    BindP --> SendF["STOMP SEND /app/room/{code}/..."]
-    SendF --> CanSend{"Code matches AND (ADMITTED OR /join from LEFT)?"}
-    CanSend -- No --> RejectS["AccessDeniedException"]
-    CanSend -- Yes --> Route{"Destination Route"}
-
-    Route -->|"/join"| JoinR["Update Room -> /user/queue/peers + broadcast /participants"]
-    Route -->|"/leave or Disconnect"| LeaveR["Remove from Room, drop if empty -> DB LEFT + broadcast /participants"]
-    Route -->|"/signal"| SigR["Server stamps fromId -> /user/{targetId}/queue/signal"]
-    Route -->|"/chat"| ChatR["Save ChatMessage -> /user/queue/chat (DM) or /topic/room/{code}/chat"]
-    Route -->|"/reaction, /raise-hand, /media-state"| EvR["Update Room flags -> /topic/room/{code}"]
-    Route -->|"/host-action"| HostCheck{"Role == HOST or CO_HOST?"}
-    HostCheck -- No --> RejectS
-    HostCheck -- Yes --> HostAct["MUTE | MUTE_ALL | LOWER_ALL_HANDS | REMOVE | LOCK | PROMOTE_CO_HOST | ADMIT | DENY"]
-```
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Host as Peer A (Host)
-    participant Guard as StompAuthChannelInterceptor
-    participant Sig as SignalingService + Room
-    participant DB as MySQL (participants & chat)
-    actor Guest as Peer B (Guest)
-
-    Host->>Guard: CONNECT Bearer joinTokenA
-    Guard-->>Host: CONNECTED (Principal = participantId A)
-    Guest->>Guard: CONNECT Bearer joinTokenB
-    Guard-->>Guest: CONNECTED (Principal = participantId B)
-
-    Host->>Sig: SEND /app/room/{code}/join
-    Sig-->>Host: /user/queue/peers []
-    Sig-->>Host: /topic/room/{code}/participants [A]
-
-    Guest->>Sig: SEND /app/room/{code}/join
-    Sig-->>Guest: /user/queue/peers [A]
-    Sig-->>Host: /topic/room/{code}/participants [A, B]
-    Sig-->>Guest: /topic/room/{code}/participants [A, B]
-
-    Host->>Sig: SEND /app/room/{code}/signal (offer -> B)
-    Sig-->>Guest: /user/queue/signal (offer, fromId A -> B)
-
-    Host->>Sig: SEND /app/room/{code}/chat (DM or broadcast)
-    Sig->>DB: Save ChatMessage
-    Sig-->>Guest: /topic/room/{code}/chat OR /user/queue/chat
-
-    Guest--xSig: Sudden Browser Close (SessionDisconnectEvent)
-    Sig->>DB: Mark Peer B status = LEFT + leftAt
-    Sig-->>Host: /topic/room/{code}/participants [A]
-```
-
----
-
-## Prompt 4 — Step 5: React Frontend Foundation (`frontend/`)
-
-### Theoretical Deep Dive
-1. **SPA Configuration (`vite.config.js`, `tailwind.config.js`):** Dev server runs at `http://localhost:3000` (matching backend `FRONTEND_URL`) with `define: { global: 'window' }` so `sockjs-client` resolves cleanly in Vite's ESM bundle, plus Tailwind `darkMode: 'class'`.
-2. **Targeted 401 Interceptor ([client.js](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/api/client.js#L40-L84)):** Automatically attaches `localStorage.getItem('zoom_access_token')` as `Authorization: Bearer ...` on every request unless an explicit header (such as a room `joinToken`) is already set. Clears stored tokens and navigates to `/login` on `401` while exempting `/api/auth/login`, `/api/auth/register`, and `/api/meetings/*/join` so form and passcode validation errors remain inline.
-3. **Startup Rehydration Without Flash Redirects (`AuthContext.jsx`, `ProtectedRoute.jsx`):** When a token exists at startup, `AuthProvider` holds `loading = true` until `GET /api/auth/me` resolves while `ProtectedRoute` displays a loading spinner, preventing premature bounces to `/login`.
-
-### Pin-to-Pin Implementation Details (Step 4 / Step 5 Frontend)
-- **[.env.example](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/.env.example):** Documents `VITE_API_URL`, `VITE_WS_URL`, `VITE_LIVEKIT_URL`, `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL`.
-- **API Layer (`src/api/`):** `client.js`, `errors.js` (`extractApiError`, `extractFieldErrors`), `auth.js`, `meetings.js` (`extractMeetingCode`, `buildMeetingInviteLink`, REST wrappers).
-- **Pages & Router ([App.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/App.jsx)):** `/` -> `/dashboard`, `/login`, `/register`, `/dashboard` (Protected), `/schedule` (Protected), `/join`, `/meeting/:code`, `*` (`NotFound.jsx`).
-- **Features:** Client-side email regex & min-8-char password validation (`Login.jsx`, `Register.jsx`), instant meeting launch + paginated `GET /api/meetings/mine` + copy invite link (`Dashboard.jsx`), UTC ISO-8601 scheduling (`Schedule.jsx`), URL/code extraction + guest name & passcode prompts (`Join.jsx`).
-
-### Frontend Startup, Routing & Auth Guard Architecture
-
-```mermaid
-flowchart TD
-    Boot["App Startup (ThemeProvider -> ToastProvider -> AuthProvider)"] --> Tok{"localStorage zoom_access_token?"}
-    Tok -- Yes --> Me["GET /api/auth/me (loading = true)"]
-    Tok -- No --> Anon["loading = false (isAuthenticated = false)"]
-    Me -- "200 OK" --> Valid["Set user & isAuthenticated = true"]
-    Me -- "401 / Fail" --> Clear["clearStoredTokens() -> /login"]
-
-    Valid --> Routes{"React Router v6"}
-    Anon --> Routes
-    Routes -->|"/login, /register"| AuthPages["Public Auth Forms + Validation"]
-    Routes -->|"/dashboard, /schedule"| Guard{"ProtectedRoute"}
-    Guard -- "loading" --> Spin["LoadingSpinner"]
-    Guard -- "Unauthenticated" --> ToLogin["Navigate /login"]
-    Guard -- "Authenticated" --> AppPages["Dashboard (Meetings + Recordings) & Schedule"]
-    Routes -->|"/join"| JoinP["Join Code/URL Parser -> /meeting/:code"]
-    Routes -->|"/meeting/:code"| CallP["Meeting Call Stage"]
-    Routes -->|"*"| NotF["NotFound (404)"]
-```
-
----
-
-## Prompt 5 — Step 6: Call Screen, WebRTC Mesh & Live Room Controls (`Meeting.jsx`)
-
-### Theoretical Deep Dive
-1. **Strict In-Memory Join Token Discipline:** Room `joinToken`s reside solely in `Meeting.jsx` React state (`useState`), preventing stale room credentials from leaking across tabs. Device preferences (`zoom_pref_camera_id`, `zoom_pref_mic_id`, `zoom_pref_speaker_id`) persist safely in `localStorage`.
-2. **Pre-Join Device Diagnostics (`PreJoinScreen.jsx`, `useMediaDevices.js`):** Enumerates `videoinput`, `audioinput`, and `audiooutput` devices, gracefully downgrades (`cam+mic -> mic-only -> cam-only -> receive-only`) when hardware is absent/busy, and renders a real-time Web Audio `AnalyserNode` mic input bar.
-3. **Canonical Perfect Negotiation ([useWebRTC.js](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/hooks/useWebRTC.js)):** Avoids SDP glare/race conditions in full-mesh peers via `polite = Number(myParticipantId) > Number(remoteId)`: the **lower `participantId` is impolite** and drives offer initiation (`makingOffer`, `ignoreOffer`), queuing remote ICE candidates cleanly until `setRemoteDescription` completes.
-4. **Exponential Backoff STOMP Resilience (`useSignaling.js`):** Reconnects automatically at `1s -> 2s -> 4s ... max 30s` intervals on Wi-Fi drops, displays live badges (`Connected`, `Reconnecting...`, `Disconnected`), re-submits `/app/room/{code}/join`, and rebuilds peer connections seamlessly.
-
-### Pin-to-Pin Implementation Details (Step 6)
-- **Hooks:**
-  - `useMediaDevices.js`: preview media stream, device enumeration, `localStorage` device ID persistence, mic/camera toggle.
-  - `useSignaling.js`: SockJS + STOMP lifecycle, subscriptions to `/user/queue/{peers,signal,chat,host-action,errors}` and `/topic/room/{code}{,/participants,/chat}`, reconnect backoff timer.
-  - `useWebRTC.js`: `RTCPeerConnection` map (`stun:stun.l.google.com:19302` + `VITE_TURN_*`), `sender.replaceTrack` on `getDisplayMedia({ video: true, audio: true })` screen share & auto-restore camera on stop, 3-second `getStats()` RTT polling (`good <150ms`, `fair <350ms`, `poor >=350ms`), 5th+ receive-only mesh safeguard (`isCameraForceDisabled`).
-- **UI Components (`frontend/src/components/meeting/`):**
-  - `PreJoinScreen.jsx`, `WaitingRoomScreen.jsx`, `VideoTile.jsx` (`srcObject`, `setSinkId`, camera-off initials, RTT tooltip), `CallToolbar.jsx` (reactions `👍 👏 😂 🎉 😮 🤔`), `ParticipantsPanel.jsx` (role badges, wait queue `Admit`/`Deny`, `Mute`/`Mute All`/`Remove`/`Make Co-Host`/`Lock Meeting`/`Waiting Room`), `ChatPanel.jsx` (group + 1-on-1 DMs), `MeetingEndedScreen.jsx`.
-
-### Pre-Join, Waiting Room & WebRTC Perfect Negotiation Flow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Host as Peer A (Lower ID = Impolite)
-    participant Server as REST + STOMP Server
-    actor Guest as Peer B (Higher ID = Polite)
-
-    Host->>Server: POST /api/meetings/{code}/join -> ADMITTED (joinTokenA in memory)
-    Guest->>Server: POST /api/meetings/{code}/join -> WAITING or ADMITTED (joinTokenB in memory)
-    opt Waiting Room Enabled
-        Server-->>Host: /topic/room/{code} (WAITING_JOIN)
-        Host->>Server: SEND /app/room/{code}/host-action (ADMIT target B)
-        Server-->>Guest: /user/queue/host-action (ADMIT)
-    end
-
-    Guest->>Server: SEND /app/room/{code}/join
-    Server-->>Host: /topic/room/{code}/participants [A, B]
-    Server-->>Guest: /user/queue/peers [A]
-
-    Note over Host,Guest: Perfect Negotiation (Lower ID Impolite Initiates)
-    Host->>Server: SEND /app/room/{code}/signal (offer -> target B)
-    Server-->>Guest: /user/queue/signal (offer from A)
-    Guest->>Server: SEND /app/room/{code}/signal (answer -> target A)
-    Server-->>Host: /user/queue/signal (answer from B)
-    Host->>Server: SEND /app/room/{code}/signal (ice-candidate)
-    Guest->>Server: SEND /app/room/{code}/signal (ice-candidate)
-
-    Note over Host,Guest: Brief Disconnect & Recovery
-    Guest--xServer: Socket Drop -> SessionDisconnectEvent (DB LEFT)
-    Guest->>Server: STOMP Auto-Reconnect (1s..30s) + SEND /join (Restored ADMITTED)
-```
-
----
-
-## Prompt 5b — Step 6b: LiveKit SFU Integration (`> 4` Participants)
-
-### Theoretical Deep Dive
-1. **Why Mesh Exhausts Clients Beyond 4 Peers:** Full P2P mesh forces each participant to encode and upload $N - 1$ outgoing video streams simultaneously ($N(N-1)$ edges, $O(N^2)$ bandwidth across the room). An SFU receives **1** upstream video stream per client (+ optional dedicated screen-share track) and selectively forwards RTP packets to receivers ($O(N)$ uplink per peer), scaling rooms smoothly to 50+ participants.
-2. **Environment-Driven Hybrid Switching (`app.media.mode` & `sfu-threshold=4`):**
-   - `dev`: defaults to `mesh`; switches dynamically when admitted room count crosses `4` and LiveKit env vars are configured.
-   - `prod`: defaults to `sfu` (`application.yml`), provisioning LiveKit rooms upfront when meetings activate.
-3. **Zero-Drop Mid-Call Topology Switch (`MEDIA_MODE_SWITCH`):** Existing mesh peers `1..4` close P2P `RTCPeerConnection`s, exchange their STOMP `joinToken` at `POST /api/meetings/{code}/livekit-token`, and join the LiveKit SFU room (`{meetingCode}`) without leaving the UI.
-
-### Pin-to-Pin Implementation Details (Step 6b)
-- **[LiveKitService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/LiveKitService.java):** Translates `wss://`/`https://` endpoints (`toHttpHost`, `toWebSocketUrl`), calls `RoomServiceClient.createRoom(meetingCode)` & `deleteRoom(meetingCode)`, and signs 2-hour LiveKit `AccessToken` JWTs with `RoomJoin`, `RoomName`, `CanPublish`, `CanSubscribe`, `CanPublishData` grants plus JSON `metadata` (`participantId`, `displayName`, `role`).
-- **[LiveKitHealthIndicator.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/LiveKitHealthIndicator.java):** Exposes `components.livekit` under `/actuator/health` (`not-configured` or `listRooms()` reachability).
-- **[useWebRTC.js](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/hooks/useWebRTC.js):** Uses `livekit-client` (`Room`, `LocalAudioTrack`, `LocalVideoTrack`, `createLocalScreenTracks()` dedicated `Track.Source.ScreenShare` track, `ConnectionQuality` + `getRTCStatsReport()` RTT/jitter/packet-loss stats) alongside Gallery & Speaker screen-share rendering.
-
-### Hybrid Mesh-to-SFU Upgrade Flow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Peers1to4 as Peers 1..4 (Mesh <= 4)
-    participant API as MeetingController + SignalingService
-    participant LK as LiveKit SFU (meetingCode)
-    actor Peer5Plus as Peers 5+ (> 4)
-
-    Peers1to4->>API: POST /api/meetings/{code}/join -> mediaMode=mesh
-    Peer5Plus->>API: POST /api/meetings/{code}/join (count=5 > 4)
-    API->>LK: createRoom(meetingCode)
+    Peer5Plus->>API: POST /api/meetings/{code}/join (admittedCount = 5 > 4)
+    API->>LK: RoomServiceClient.createRoom(code)
     API-->>Peer5Plus: mediaMode=sfu, livekitUrl, livekitToken
     Peer5Plus->>API: SEND /app/room/{code}/join
-    API-->>Peers1to4: /topic/room/{code} (MEDIA_MODE_SWITCH -> sfu)
+    API-->>Peers1to4: /topic/room/{code} (MEDIA_MODE_SWITCH mediaMode=sfu)
 
-    Peers1to4->>API: POST /api/meetings/{code}/livekit-token
-    API-->>Peers1to4: 2h LiveKit JWT (canPublish, canSubscribe, canPublishData)
-    Peers1to4->>LK: connect() + publishTrack(mic, cam, ScreenShare)
-    Peer5Plus->>LK: connect() + publishTrack(mic, cam)
-    LK-->>Peers1to4: Forward Remote Media & Screen Tracks
-    LK-->>Peer5Plus: Forward Remote Media & Screen Tracks
+    Peers1to4->>API: POST /api/meetings/{code}/livekit-token (Bearer joinToken)
+    API-->>Peers1to4: LiveKitTokenResponse (2h JWT)
+    Peers1to4->>LK: Room.connect() + publishTrack(mic, cam, ScreenShare)
+    Peer5Plus->>LK: Room.connect() + publishTrack(mic, cam)
+    LK-->>Peers1to4: Subscribe & render remote + screen tracks
+    LK-->>Peer5Plus: Subscribe & render remote + screen tracks
+```
+
+### 2. Recording, Breakout Rooms & Live Polls Flow
+
+```mermaid
+flowchart TB
+    Host["Host in Active Call"] --> RecFlow["Recording Pipeline"]
+    Host --> BrkFlow["Breakout Rooms (1..50)"]
+    Host --> PollFlow["Live Polls Pipeline"]
+
+    RecFlow -->|"LIVEKIT + R2 configured"| Egress["LiveKit StartRoomCompositeEgress -> {code}-{ts}.mp4 on R2"]
+    RecFlow -->|"Local / Mesh fallback"| BrowserRec["useMeetingRecorder (MediaRecorder WebM upload on stop)"]
+    Egress --> RecDB[("recordings + RECORDING_STARTED / RECORDING_STOPPED / RECORDING_FAILED")]
+    BrowserRec --> RecDB
+    RecDB --> Presign["GET /presigned-url (1h R2 SigV4 URL or Local Stream) -> Video.js Play / Download / Delete"]
+
+    BrkFlow --> CreateBrk["POST /breakout-rooms (1..50 custom names + {code}-breakout-{n})"]
+    CreateBrk --> AssignBrk["POST /assign (drag-drop batch / auto evenly)"]
+    AssignBrk --> OpenBrk["POST /open -> LiveKit createRoom + BREAKOUT_ASSIGNED token switch"]
+    OpenBrk --> BroadcastBrk["POST /broadcast -> LiveKit RELIABLE DataPacket + STOMP Banner"]
+    OpenBrk --> JoinHostBrk["POST /{roomId}/join -> Host switches breakout/Main tokens"]
+    OpenBrk --> CloseBrk["POST /close -> Delete LiveKit rooms + restore Main Session token"]
+
+    PollFlow --> CreatePoll["POST /meetings/{code}/polls (SINGLE_CHOICE / MULTIPLE_CHOICE, 2..10 opts)"]
+    CreatePoll --> LaunchPoll["POST /polls/{id}/launch -> LAUNCHED -> poll_launched + Poll Banner"]
+    LaunchPoll --> VotePoll["POST /polls/{id}/vote ({optionId}, 409 duplicate guard) -> poll_update"]
+    VotePoll --> EndPoll["POST /polls/{id}/end -> poll_ended -> GET /polls/{id}/results + POST /share + Export CSV"]
 ```
 
 ---
 
-## Prompt 6 — Steps 7 & 8: Complete Features, Polish & Accessibility
+## Repository Structure
 
-### Theoretical Deep Dive
-1. **Unified Caller Context Authorization ([MeetingAccessHelper.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/MeetingAccessHelper.java)):** Unifies REST authorization across logged-in hosts (`typ=access`) and unauthenticated room guests (`typ=join`), resolving `(meeting, userId, participant)` uniformly so chat history, active recording status, breakouts, and polls support guests seamlessly while locking mutations to `context.isHost()`.
-2. **Dual-Mode Recording Engine ([RecordingService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/RecordingService.java) & [useMeetingRecorder.js](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/hooks/useMeetingRecorder.js)):**
-   - **Cloud SFU Mode:** When `LIVEKIT_*` + `STORAGE_*` (S3 / Cloudflare R2 / Backblaze B2) env vars exist, triggers `EgressServiceClient.startRoomCompositeEgress` (`.mp4` output, path-style S3) and `stopEgress`.
-   - **Mesh / Local Fallback Mode:** Automatically engages browser `MediaRecorder` (`VP8+Opus` WebM, `1s` chunk timeslice) or marks `FFMPEG`, uploading the recorded `.webm` via `POST /api/meetings/{code}/recording/stop` (`250MB` multipart limit) to `storageRoot` for inline Dashboard `<video controls>` playback & attachment download.
-3. **DB-Backed Breakout Rooms & Client Media Scoping ([BreakoutService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/BreakoutService.java) & `Meeting.jsx`):** Persists `1..50` breakout rooms and unique per-meeting participant assignments (`auto` round-robin across non-host peers or `manual` reassignment). When opened (`BREAKOUT_OPENED`), `computeBreakoutScope` filters visible tiles and `useWebRTC.syncPeers(...)` per sub-room while letting the host hop freely between breakout rooms and the Main Room.
-4. **Live Polls & CSV Quoting Safety ([PollService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/PollService.java)):** Supports single- and multiple-choice options (`2..10`), atomic vote replacement per participant, real-time room event broadcasts (`POLL_LAUNCHED`, `POLL_UPDATED`, `POLL_ENDED`), and RFC-4180 escaped CSV export (`"Poll ID,Question,Option,Votes,Share (%)"`).
-5. **Responsive Accessibility, Dark Mode & Toast Stack:**
-   - [ThemeContext.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/context/ThemeContext.jsx): `zoom_theme` in `localStorage` + `prefers-color-scheme` fallback toggling Tailwind's `dark` class on `<html>`.
-   - [ToastContext.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/context/ToastContext.jsx): caps active stack cleanly with auto-dismiss and `aria-live="polite"`.
-   - [MeetingDrawer.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/MeetingDrawer.jsx): renders as a responsive desktop side drawer (`lg:w-80`) and bottom sheet (`max-h-[78vh] rounded-t-2xl`) below `1024px`.
-   - Keyboard & Screen Reader Support (`Meeting.jsx`, `index.css`): global `:focus-visible` `2px solid #3b82f6` rings, `Space` mute toggle outside form controls, `Escape` drawer/reaction close, and `<div role="status" aria-live="polite" className="sr-only">` live call announcer.
-
-### Pin-to-Pin Implementation Details (Steps 7 & 8)
-1. **Schema & Repositories (`V4__step7_8_features.sql`):**
-   - Altered `chat_messages` (`sender_participant_id`, `recipient_participant_id`) & `recordings` (`title`, `egress_id`, `storage_key`, `mime_type`, `mode`).
-   - Added entities & repositories: `BreakoutRoom`, `BreakoutAssignment`, `Poll`, `PollOption`, `PollVote`.
-   - Added `ChatMessageRepository.findVisibleHistory(meetingId, participantId, since)` returning all public room messages (`recipient_participant_id IS NULL`) plus direct messages involving `participantId`.
-2. **Backend Endpoints & Signaling Updates:**
-   - [MeetingController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/MeetingController.java): `GET /api/meetings/{code}/chat?since=ISO-8601`.
-   - [RecordingController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/RecordingController.java): `POST /recording/start`, `POST /recording/stop`, `GET /recording/active`, `GET /api/recordings/mine`, `GET /api/recordings/{id}/media?download=false&token=...`.
-   - [BreakoutController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/BreakoutController.java): `GET /`, `POST /` (`1..50`), `PATCH /assign`, `POST /open`, `POST /close`, `POST /broadcast`, `POST /{roomId}/join`.
-   - [PollController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/PollController.java): `GET /`, `POST /`, `POST /{pollId}/launch`, `POST /{pollId}/vote`, `POST /{pollId}/end`, `GET /{pollId}/export`.
-   - [HostActionRequest.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/dto/HostActionRequest.java) & [Room.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/Room.java): added `LOWER_ALL_HANDS` / `lowerAllHands()`.
-3. **Frontend Components & UX Polish:**
-   - [Dashboard.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/pages/Dashboard.jsx): `Recordings` panel with status badges, inline `<video controls>` player, download link, and empty states.
-   - [VideoTile.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/VideoTile.jsx) & [index.css](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/index.css): green `"Sharing"` badge during screen share and `3s` `@keyframes floatReaction`.
-   - [BreakoutPanel.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/BreakoutPanel.jsx), [PollsPanel.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/PollsPanel.jsx), [CallToolbar.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/CallToolbar.jsx), [ParticipantsPanel.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/ParticipantsPanel.jsx), [Navbar.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/Navbar.jsx).
-
-### Recording Pipeline Diagram
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Host as Host Browser (useMeetingRecorder)
-    participant API as RecordingController + RecordingService
-    participant LK as LiveKit Egress + S3/R2/B2
-    participant Disk as Local Storage (./recordings)
-    participant Room as /topic/room/{code}
-
-    Host->>API: POST /api/meetings/{code}/recording/start
-    alt LiveKit + S3 Credentials Configured
-        API->>LK: startRoomCompositeEgress(code, MP4 S3Upload)
-        LK-->>API: egressId (mode = LIVEKIT_EGRESS)
-    else Local / Mesh Mode
-        API-->>Host: mode = LOCAL (or FFMPEG), recording RECORDING
-        Host->>Host: MediaRecorder.start(1000) WebM VP8+Opus
-    end
-    API-->>Room: RECORDING_STARTED + aria-live announcement
-
-    Host->>API: POST /api/meetings/{code}/recording/stop (+ optional Multipart WebM)
-    alt Egress Active
-        API->>LK: stopEgress(egressId)
-    else Uploaded WebM Blob
-        API->>Disk: Write rec-{id}-{uuid}.webm + size metadata
-    end
-    API-->>Room: RECORDING_STOPPED (status = READY)
-    Host->>API: GET /api/recordings/{id}/media (Dashboard Play / Download)
-```
-
-### Breakout Rooms, Polls & UX/A11y Architecture
-
-```mermaid
-flowchart TD
-    Stage["Meeting.jsx Call Stage"] --> Breakouts["Breakouts (BreakoutService + BreakoutPanel)"]
-    Stage --> Polls["Polls (PollService + PollsPanel)"]
-    Stage --> UX["UX Polish & A11y"]
-
-    Breakouts -->|"POST (1..50, auto/manual)"| Assign["Assign Peers -> DB breakout_rooms + breakout_assignments"]
-    Assign -->|"POST /open"| Open["BREAKOUT_OPENED -> computeBreakoutScope filters VideoTiles & peers"]
-    Open -->|"POST /broadcast"| Msg["BREAKOUT_BROADCAST Global Banner"]
-    Open -->|"POST /{id}/join"| Hop["Host Hops Rooms or Main Room"]
-    Open -->|"POST /close"| Close["BREAKOUT_CLOSED -> Reunite Main Room"]
-
-    Polls -->|"POST (2..10 opts)"| Launch["Launch -> POLL_LAUNCHED"]
-    Launch -->|"POST /vote"| Tally["Replace participant PollVotes -> POLL_UPDATED live bars"]
-    Tally -->|"POST /end + /export"| CSV["POLL_ENDED -> poll-{id}.csv RFC-4180 Download"]
-
-    UX --> Theme["ThemeContext (zoom_theme + prefers-color-scheme)"]
-    UX --> Toasts["ToastContext (aria-live notifications)"]
-    UX --> Drawer["MeetingDrawer (Desktop Sidebar / Mobile Bottom Sheet)"]
-    UX --> Keys["Space Mute + Escape Close + Focus Ring + sr-only Announcer"]
+```text
+Zoom-Clone/
+├── docker-compose.yml              # MySQL 8.0 service (port 3306, healthcheck, mysql_data volume)
+├── database/schema.sql             # Standalone combined DDL for all 11 tables (V1..V7)
+├── IMPLEMENTATION_BY_PROMPT.md     # Pin-to-pin theoretical, code & Mermaid log across Prompt 1..8c
+├── README.md                       # System architecture, setup, API reference & protocol guide
+├── backend/                        # Spring Boot 3.3.5 / Java 21 API & STOMP Signaling (78 main, 17 test suites)
+│   ├── Dockerfile
+│   ├── pom.xml
+│   └── src/
+│       ├── main/java/com/zoomclone/{config,controller,dto,entity,exception,repository,security,service}
+│       └── main/resources/{application.yml,application-dev.yml,db/migration/V1..V7}
+└── frontend/                       # React 18 + Vite 6 + Tailwind 3 SPA (37 source files under src/)
+    ├── .env.example
+    ├── package.json
+    ├── vite.config.js
+    ├── tailwind.config.js
+    └── src/{api,components,context,hooks,pages}
 ```
 
 ---
 
-## Post-Step-8 Fix: Login -> `/dashboard` Redirect Loop Resolution
+## Environment Variables
 
-### Root Cause & Theory
-After `POST /api/auth/login` returned `200` and saved `zoom_access_token`, navigating to `/dashboard` triggered `GET /api/recordings/mine` from `Dashboard.jsx`. Because an older backend process (`PID 28504`) predating Step 7–8 routes remained active on port `8080`, AND Spring Security's error dispatch required `"/error"` permission, `/api/recordings/mine` returned `HTTP 401`, which matched [client.js](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/api/client.js#L74-L80) and bounced the user back to `/login`.
+### Backend ([application.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application.yml) & [application-dev.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application-dev.yml))
 
-### Pin-to-Pin Fix & Flow
-1. Updated [SecurityConfig.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/SecurityConfig.java#L46) to permit `"/error"` alongside `"/api/health"`, `"/actuator/health/**"`, and `"/ws/**"`.
-2. Re-verified `mvn clean test` (`44 / 44`), terminated stale backend `PID 28504`, started the current Step 8 backend on port `8080` (`PID 30492`), and verified `/login` -> `/dashboard` stability in headless Chrome.
+| Variable | Dev Default (`dev` profile) | Production Default (`application.yml`) | Purpose |
+| --- | --- | --- | --- |
+| `PORT` | `8080` | `8080` | HTTP + SockJS/STOMP server port |
+| `DB_URL` | `jdbc:mysql://localhost:3306/zoomclone?...` | Required | JDBC connection string |
+| `DB_USERNAME` / `DB_PASSWORD` | `zoom` / `zoompass` | Required | MySQL credentials |
+| `JWT_SECRET` | 62-char dev key (`>= 32` bytes) | Required (`>= 32` bytes) | HS256 signing secret |
+| `JWT_EXPIRATION_MS` | `86400000` (24h) | `86400000` | `typ=access` TTL in ms |
+| `JWT_REFRESH_EXPIRATION_MS` | `604800000` (7d) | `604800000` | `typ=refresh` TTL in ms |
+| `FRONTEND_URL` | `http://localhost:3000` | `http://localhost:3000` | Comma-separated CORS & SockJS allowed origins |
+| `MEDIA_MODE` | `mesh` | `sfu` | Default room topology (`mesh` or `sfu`) |
+| `MEDIA_SFU_THRESHOLD` | `4` | `4` | Admitted peer threshold triggering dynamic `mesh` -> `sfu` upgrade |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_WEBHOOK_SECRET` | `""` | `""` | LiveKit SFU WebSocket/HTTP host, API keys & webhook signature secret |
+| `RECORDING_STORAGE_DIR` | `./recordings` | `./recordings` | Local disk directory for uploaded WebM recordings |
+| `RECORDING_PUBLIC_BASE_URL` | `http://localhost:8080` | `""` | Public base URL prefix for recordings |
+| `RECORDING_FFMPEG_ENABLED` | `false` | `false` | Enables `FFMPEG` recording mode tag when Egress is absent |
+| `R2_ENDPOINT` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` / `R2_REGION` / `R2_PUBLIC_URL` | `""` (`region: auto`) | `""` (`region: auto`) | Cloudflare R2 S3-compatible bucket & optional CDN base URL (fallback `STORAGE_*`) |
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Browser as User Browser (:3000)
-    participant Axios as client.js 401 Interceptor
-    participant API as Spring Boot Security (:8080)
+### Frontend ([frontend/.env.example](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/.env.example))
 
-    Note over Browser,API: Before Fix (Stale Backend PID 28504)
-    Browser->>API: POST /api/auth/login -> 200 OK
-    Browser->>API: GET /api/recordings/mine (Dashboard Mount)
-    API-->>Axios: 401 Unauthorized (Missing Step 8 Route)
-    Axios-->>Browser: clearStoredTokens() + assign('/login')
-
-    Note over Browser,API: After Fix (Updated Backend + /error Permitted)
-    Browser->>API: POST /api/auth/login -> 200 OK
-    Browser->>API: GET /api/meetings/mine + GET /api/recordings/mine
-    API-->>Browser: 200 OK + 200 OK (Stays on /dashboard + Reload Safe)
-```
-
----
-
-## Verification & Test Ledger
-
-| Verification Check | Result | Verified Breakdown |
+| Variable | Default / Example | Purpose |
 | --- | --- | --- |
-| **Java Compilation (`release 21`)** | **Passed** | `74` main `.java` files + `11` test `.java` files |
-| **Backend Automated Suite (`mvn clean test`)** | **44 / 44 Passed** | `AuthIntegrationTest` (`4`), `MeetingControllerIT` (`3`), `SfuSixParticipantsIntegrationTest` (`1`), `Step7And8FeaturesIT` (`1`), `WebSocketIntegrationTest` (`2`), `StompAuthChannelInterceptorTest` (`4`), `AuthServiceTest` (`6`), `LiveKitServiceTest` (`6`), `MeetingServiceTest` (`7`), `RoomTest` (`2`), `SignalingServiceTest` (`8`) |
-| **Flyway & Hibernate Validation** | **Passed** | `V1` + `V2` + `V3` + `V4` applied against MySQL `8.0` (`ddl-auto: validate`) |
-| **Frontend Build (`npm run build`)** | **Passed** | `35` source files (`frontend/src`), `208` Vite modules transformed in `5.15s` |
-| **3-Browser E2E & `axe-core` Audit** | **17 / 17 Passed, 0 Axe Violations** | Multi-browser WebRTC, chat, reactions, dark mode, mobile bottom sheet, host controls, polls, recording + Dashboard Play/Download, breakouts, WCAG audit |
-| **Live `/login -> /dashboard` Verification** | **Passed (`200 OK`)** | Verified live against `:3000` + `:8080` (`URL_AFTER_LOGIN` & `URL_AFTER_RELOAD` `/dashboard`, `Your Meetings` + `Recordings` visible, `0` page errors) |
-| **IDE Settings** | **Configured** | [settings.json](file:///d:/Zoom%20Clone/.vscode/settings.json) disables Eclipse null analysis noise and auto-updates Maven config |
+| `VITE_API_URL` | `http://localhost:8080` | Axios REST API base URL |
+| `VITE_WS_URL` | `http://localhost:8080/ws` | SockJS + STOMP signaling endpoint |
+| `VITE_LIVEKIT_URL` | `""` | Optional client override if not returned by join response |
+| `VITE_TURN_URL` / `VITE_TURN_USERNAME` / `VITE_TURN_CREDENTIAL` | `""` | Optional WebRTC mesh TURN server credentials |
+
+---
+
+## Quick Start (Local Development)
+
+1. **Start MySQL 8.0** (using Docker Compose from `Zoom-Clone/`):
+   ```powershell
+   docker compose up -d
+   ```
+   Wait until `zoomclone-mysql` reports `healthy` (`localhost:3306`, DB `zoomclone`, user `zoom` / `zoompass`).
+
+2. **Run the Spring Boot Backend** (from `Zoom-Clone/backend`, activates `dev` profile automatically):
+   ```powershell
+   mvn spring-boot:run
+   ```
+   Verify health at `http://localhost:8080/api/health` (`{"status":"UP"}`), detailed health at `http://localhost:8080/actuator/health`, and Swagger UI at `http://localhost:8080/swagger-ui.html`.
+
+3. **Run the React Frontend** (from `Zoom-Clone/frontend`):
+   ```powershell
+   Copy-Item .env.example .env
+   npm install
+   npm run dev
+   ```
+   Open `http://localhost:3000/`.
+
+4. **Run All Automated Checks:**
+   - **Backend (`62` unit + integration tests across `17` test suites against MySQL 8):**
+     ```powershell
+     mvn clean test
+     ```
+   - **Frontend Production Build:**
+     ```powershell
+     npm run build
+     ```
+
+---
+
+## Complete REST API & STOMP Reference
+
+### REST Endpoints
+
+| Domain | Method & Path | Auth Rule | Purpose |
+| --- | --- | --- | --- |
+| **Auth** | `POST /api/auth/register` | Public | Register user (returns `201` `UserResponse` without tokens) |
+| **Auth** | `POST /api/auth/login` | Public | Authenticate user, persist SHA-256 `RefreshToken`, issue 24h `accessToken` + 7d `refreshToken` |
+| **Auth** | `GET /api/auth/me` | `access` JWT | Fetch authenticated `UserResponse` |
+| **Meetings** | `POST /api/meetings` | `access` JWT | Create `SCHEDULED` meeting + initial `HOST` participant (`201`) |
+| **Meetings** | `GET /api/meetings/mine?page=0&size=10` | `access` JWT | Paginated user-hosted or joined meetings (`EXISTS` query) |
+| **Meetings** | `GET /api/meetings/{code}` | Public | Inspect meeting metadata (`passcodeRequired`, `waitingRoomEnabled`, `locked`) |
+| **Meetings** | `POST /api/meetings/{code}/join` | Public / Optional `access` | Join room -> validates `REMOVED` (`403`), `ENDED` (`410`), `locked` (`423`), `passcode` (`401`); returns `{ joinToken, participantId, status, meeting: { code, title, hostName, waitingRoomEnabled, locked } }` (`15m` waiting token if `WAITING`, `2h` join token if `ADMITTED`) |
+| **Meetings** | `POST /api/meetings/{code}/livekit-token` | Admitted (`join` or `access`) | Mint 2h LiveKit token on `mesh -> sfu` room upgrade |
+| **Meetings** | `GET /api/meetings/{code}/chat?since=...&limit=50` | Admitted (`join` or `access`) | Load group + caller's private DM history (`limit` default `50`, capped `[1, 200]`) |
+| **Meetings** | `GET /api/meetings/{code}/waiting` | Host `access` JWT | List `WAITING` participants |
+| **Meetings** | `PATCH /api/meetings/{code}` | Host `access` JWT | Update `title`, tri-state `passcode` / `clearPasscode`, `locked`, `waitingRoomEnabled` |
+| **Meetings** | `POST /api/meetings/{code}/end` | Host `access` JWT | Mark meeting `ENDED`, mark participants `LEFT`, broadcast `MEETING_ENDED`, delete LiveKit room |
+| **Meetings** | `DELETE /api/meetings/{id}` | Host `access` JWT | Delete `SCHEDULED` meeting (`204`; `409` if `ACTIVE`/`ENDED`) |
+| **Recordings** | `POST /api/meetings/{code}/recordings/start` (alias `/recording/start`) | Host (`access`) | Validate `ACTIVE` + `HOST`, start LiveKit Composite Egress (`{code}-{ts}.mp4` -> R2) or local fallback, return `egressId` |
+| **Recordings** | `POST /api/meetings/{code}/recordings/stop` (alias `/recording/stop`) | Host (`access`) | Stop LiveKit Egress / accept WebM upload, set `COMPLETED`, `fileUrl`, `sizeBytes`, `endedAt` |
+| **Recordings** | `GET /api/meetings/{code}/recordings` | Host (`access` or `join`) | List recordings for a specific meeting |
+| **Recordings** | `GET /api/meetings/{code}/recordings/active` (alias `/recording/active`) | Admitted (`join` or `access`) | Poll active recording (`200` or `204`) |
+| **Recordings** | `GET /api/recordings/mine` | `access` JWT | List user's recordings for Dashboard Recordings tab |
+| **Recordings** | `GET /api/recordings/{id}/presigned-url` | Owner (`access` JWT) | Generate 1-hour presigned R2 GET URL (or local stream fallback) |
+| **Recordings** | `GET /api/recordings/{id}/media?download=false&token=...` | Host/Recorder (`access` header or `?token=`) | Stream inline video (`206` range-capable) or download local recording |
+| **Recordings** | `DELETE /api/recordings/{id}` | Owner (`access` JWT) | Delete R2/local file + database row (`204`) |
+| **Webhooks** | `POST /api/webhooks/livekit` | Public (LiveKit JWT Signature) | Verified via `LIVEKIT_WEBHOOK_SECRET`; handles `egress_ended` -> `COMPLETED` and `egress_failed` -> `FAILED` |
+| **Breakouts** | `GET /api/meetings/{code}/breakout-rooms` | Admitted (`join` or `access`) | Get breakout room state, counts & caller-scoped `myAssignment` + `breakoutToken` |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms` | Host (`access` or `join`) | Create `1..50` rooms with custom names, `{code}-breakout-{n}` slug & `auto`/`manual` assignment |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms/assign` (alias `PATCH`) | Host (`access` or `join`) | Batch `{assignments: [{participantId, roomId}]}`, `{autoAssign: true}`, or single reassign (`null` = Main Session) |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms/open` | Host (`access` or `join`) | Create LiveKit `{code}-breakout-{n}` rooms, push `/user/queue/host-action` `BREAKOUT_ASSIGNED` tokens & `BREAKOUT_OPENED` |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms/close` | Host (`access` or `join`) | Set `CLOSED` + `closedAt`, delete LiveKit breakout rooms & restore everyone to Main Session (`BREAKOUT_CLOSED`) |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms/broadcast` | Host (`access` or `join`) | Send LiveKit `DataPacket.Kind.RELIABLE` + STOMP `BREAKOUT_BROADCAST` banner across all open rooms |
+| **Breakouts** | `POST /api/meetings/{code}/breakout-rooms/{roomId}/join` | Host (`access` or `join`) | Move host into any breakout room or back to Main Session (`0`), returning updated `myAssignment` token |
+| **Polls** | `GET /api/meetings/{code}/polls` | Admitted (`join` or `access`) | List meeting polls with counts, percentages & caller's selected options |
+| **Polls** | `POST /api/meetings/{code}/polls` | Host (`access`) | Create poll (`question`, `type` `SINGLE_CHOICE`/`MULTIPLE_CHOICE`, 2–10 `options`, optional immediate launch) |
+| **Polls** | `POST /api/polls/{id}/launch` (alias `/meetings/{code}/polls/{id}/launch`) | Host (`access`) | Launch poll (`status=LAUNCHED`, `launched_at=now`) -> broadcast `poll_launched` on `/topic/room/{code}/poll` |
+| **Polls** | `POST /api/polls/{id}/vote` (alias `/meetings/{code}/polls/{id}/vote`) | Admitted (`join` or `access`) | Body `{optionId}` or `{optionIds}`; rejects duplicate identical vote (`409`), upserts new choice, broadcasts `poll_update` |
+| **Polls** | `POST /api/polls/{id}/end` (alias `/meetings/{code}/polls/{id}/end`) | Host (`access`) | End poll (`status=ENDED`, `ended_at=now`) -> broadcast `poll_ended` with final counts |
+| **Polls** | `GET /api/polls/{id}/results` (alias `/meetings/{code}/polls/{id}/results`) | Admitted (`join` or `access`) | Detailed option counts & percentages (`voters` names list returned **only** when caller is host) |
+| **Polls** | `POST /api/polls/{id}/share` (alias `/meetings/{code}/polls/{id}/share`) | Host (`access`) | Broadcast `poll_results_shared` (percentages/counts only) so a shared results modal opens on all screens |
+| **Polls** | `GET /api/polls/{id}/export` (alias `/meetings/{code}/polls/{id}/export`) | Host (`access`) | Export RFC-4180 CSV (`poll-{pollId}.csv`) |
+| **Health/Docs** | `GET /api/health`, `/actuator/health`, `/swagger-ui.html` | Public | App health (`{"status":"UP"}`), LiveKit connectivity, OpenAPI UI |
+
+### STOMP WebSocket Destinations (`/ws` with SockJS)
+
+| Client `SEND` (`/app/...`) | Server Output Destination | Payload / Purpose |
+| --- | --- | --- |
+| `/app/room/{code}/join` | `/user/queue/peers`, `/topic/room/{code}`, `/topic/room/{code}/participants` | Enter/rejoin room with `{ displayName, role }` (`LEFT` re-entry restores `ADMITTED`), emit `PEER_JOINED` on rejoin/reconnect, receive existing peer IDs |
+| `/app/room/{code}/leave` | `/topic/room/{code}/participants` | Leave room & persist DB `LEFT` (`SessionDisconnectEvent` handles unexpected closes) |
+| `/app/room/{code}/signal` | `/user/{targetId}/queue/signal` | Opaque SDP `offer`/`answer`/`ice-candidate` relay with server-stamped `fromId` |
+| `/app/room/{code}/chat` | `/topic/room/{code}/chat` or `/user/queue/chat` | Persist `ChatMessage`; public broadcast, dual-copy DM (`recipientId` != null), or `ADMITTED`/`DENIED` waiting-room transitions |
+| `/app/room/{code}/reaction` | `/topic/room/{code}` | `REACTION` event (renders 3s floating emoji above sender tile) |
+| `/app/room/{code}/raise-hand` | `/topic/room/{code}` | `RAISE_HAND` state sync |
+| `/app/room/{code}/media-state` | `/topic/room/{code}` | `MEDIA_STATE` (`micEnabled`, `cameraEnabled`, `screenSharing`) sync (`403`/rejection when `mutedByHost` is true) |
+| `/app/room/{code}/host-action` | `/topic/room/{code}`, `/user/{targetId}/queue/host-action` | `HOST`/`CO_HOST` moderation (`MUTE`, `UNMUTE`, `MUTE_ALL`, `REMOVE`, `LOCK`, `UNLOCK`, `PROMOTE_CO_HOST`, `DEMOTE_CO_HOST`, `ADMIT`, `DENY`, `END`) + server-pushed `BREAKOUT_ASSIGNED` tokens |
+| Server System Events | `/topic/room/{code}`, `/topic/room/{code}/poll` (+ LiveKit `DataChannel`) | Room topic (`WAITING_JOIN`, `MEETING_UPDATED`, `MEETING_ENDED`, `MEDIA_MODE_SWITCH`, `RECORDING_*`, `BREAKOUT_*`, `POLL_*`); Poll topic (`/topic/room/{code}/poll`: `poll_launched`, `poll_update`, `poll_ended`, `poll_results_shared`) |
+| Errors (`@MessageExceptionHandler`) | `/user/queue/errors` | Structured JSON error timestamp + message |
+
+---
+
+## Frontend Architecture, Routes & Accessibility
+
+- **Routes (`App.jsx`):** `/` -> `/dashboard`, `/login`, `/register`, `/dashboard` (`ProtectedRoute`), `/schedule` (`ProtectedRoute`), `/join`, `/meeting/:code`, `*` (`NotFound`). Global `Navbar` hides automatically on `/meeting/*` so the call canvas owns 100% of `100dvh`.
+- **Zoom Design System (`src/styles/tokens.css`, `global.css`, & `responsive.css`):**
+  - Dark-first token palette (`--bg-primary: #1A1A1A`, `--bg-secondary: #222222`, `--bg-tertiary: #2D2D2D`, `--accent: #2D8CFF`, `--accent-hover: #1A73E8`, `--danger: #EB3941`, `--danger-hover: #D02E35`, `--success: #28A745`, `--warning: #FFB400`, `--border: #333333`, `--toolbar-h: 56px`, `--panel-w: 384px`, `--safe-area-inset`).
+  - Explicit breakpoints (`320–480px` mobile portrait, `481–768px` mobile landscape, `769–1024px` tablet, `1025px+` desktop, `2x/192dpi` high-DPI, `@media (prefers-reduced-motion: reduce)`), plus `viewport-fit=cover` (`index.html`) and `touch-action: pan-y` on video elements.
+- **Modular Meeting Components (`src/components/meeting/`):**
+  - `MeetingHeader.jsx` (+ forwarding `TopBar.jsx`): Mobile shows shield + title on left and view toggle on right (`no ID copy`); Tablet+ restores green status dot, copyable ID, lock/encryption icon, fullscreen, and more menu. `sr-only` `<h1>` satisfies document heading order.
+  - `VideoGrid.jsx` & `VideoTile.jsx`: `role="main"` call stage (`aria-live="polite"` speaker announcements), responsive grid (`1` col mobile + floating speaker pills, `2` col tablet + right sidebar, `3–5` col desktop + right vertical strip), 16:9 tiles, speaker ring, initials fallback, 3-dot RTT quality, 2s floating reactions, and `"SFU needed"` badge overlay on 5th+ tiles in non-SFU mesh mode.
+  - `BottomToolbar.jsx`: Mobile icons-only 56px bar with 450ms long-press tooltip; Tablet labels beneath icons; Desktop hover tooltips + centered bar; auto-hides after 3s idle in-call and wakes on hover or tap anywhere.
+  - `SidePanel.jsx` (+ forwarding `MeetingDrawer.jsx`), `ParticipantsPanel.jsx` (`HostControlsModal`), & `ChatPanel.jsx`: Mobile `70vh` bottom sheet with drag handle, swipe-down close, and double-tap fullscreen (`100dvh`); Tablet `384px` right slide-over with tap-outside backdrop; Desktop `384px` docked panel. `HostControlsModal` adapts between full-screen scrollable-header modal (mobile) and split roster + controls dialog (tablet/desktop).
+  - `PreJoinScreen.jsx`, `FloatingShareBar.jsx`, & `EndMeetingDialog.jsx`: Mobile full-screen card (`24px` margins) with floating mirror toggle; Tablet/Desktop centered `max-w-[500px]` card (larger desktop inputs); draggable share bar; `useFocusTrap`-guarded dialogs.
+- **Prompt 10 End-to-End Integration Hardening (`MeetingPage`, `useSignaling`, `useWebRTC`, `SignalingService`):**
+  - **Waiting Token -> Full Join Token Swap:** Waiting participants receive a short-lived `15`-minute waiting token (`waiting: true`) limited to STOMP `CONNECT` and `/user/queue/chat`; upon host `ADMIT`, `SignalingService` updates `joined_at`, generates a full non-waiting `joinToken`, and pushes `{ type: 'ADMITTED', joinToken }` on `/user/{targetId}/queue/chat`, swapping state cleanly in memory without `localStorage`.
+  - **Signaling & WebRTC Serialization:** `useSignaling` sends `{ Authorization: 'Bearer ' + joinToken }` on connect, reconnects with exponential backoff (`1s..30s`), and re-sends `/app/room/{code}/join` (`{ displayName, role }`). `useWebRTC` prevents initial `polite` offer collisions, serializes per-peer signals (`signalChain`), guards `recreatePeer` against `onParticipants` vs `PEER_JOINED` races, uses `sendrecv` transceivers + `replaceTrack` for late `getUserMedia` readiness and screen sharing, and syncs remote `screenSharing` indicators via `MEDIA_STATE`.
+  - **Optimistic Host Controls & Mute Lock:** All host actions (`MUTE`, `UNMUTE`, `MUTE_ALL`, `REMOVE`, `LOCK`, `UNLOCK`, `PROMOTE_CO_HOST`, `DEMOTE_CO_HOST`, `ADMIT`, `DENY`, `END`) update React state optimistically with automatic rollback on `/user/queue/errors`; `Room.mutedByHost` enforces host-mute lock on both server and client until host sends `UNMUTE`.
+- **Keyboard Navigation & Focus Management (`hooks/useFocusTrap.js`):**
+  - `Space` toggles microphone mute/unmute (outside inputs), `Escape` closes active panels/dialogs, `useFocusTrap` traps `Tab`/`Shift+Tab` inside modals (`HostControlsModal`, `EndMeetingDialog`, `BreakoutPanel`, `PollsPanel`), and an `aria-live="polite"` announcer narrates joins, recordings, breakouts, and polls.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as "Guest Browser (React State Only)"
+    participant API as "MeetingService REST"
+    participant STOMP as "SignalingService (STOMP)"
+    participant H as "Host Browser"
+
+    G->>API: POST /api/meetings/{code}/join (displayName, passcode)
+    API-->>G: 200 OK {status: "WAITING", joinToken: waitingJwt(15m), meeting}
+    Note over G: WaitingRoomScreen shown\njoinToken kept strictly in React state
+    G->>STOMP: CONNECT {Authorization: Bearer waitingJwt} + sub /user/queue/chat
+    H->>STOMP: SEND /app/room/{code}/host-action {type: "ADMIT", targetId: guestId}
+    STOMP->>STOMP: Update DB joined_at=now, mint full joinToken(2h)
+    STOMP-->>G: /user/queue/chat {type: "ADMITTED", joinToken: fullJwt}
+    STOMP-->>H: /topic/room/{code}/participants (Guest ADMITTED)
+    G->>STOMP: Reconnect with fullJwt + SEND /app/room/{code}/join {displayName, role}
+    G->>API: GET /api/meetings/{code}/chat?limit=50
+    H->>G: WebRTC Mesh (impolite lower ID offers -> serialized signalChain -> ICE/DTLS connected)
+```
+
+---
+
+## Verification Status
+
+For a step-by-step chronological ledger mapped directly to every prompt, see [IMPLEMENTATION_BY_PROMPT.md](file:///d:/Zoom%20Clone/Zoom-Clone/IMPLEMENTATION_BY_PROMPT.md).
+
+| Check | Latest Result | Scope |
+| --- | --- | --- |
+| **Backend Build & Test Suite (`mvn clean test`)** | **65 / 65 Passed** | `17` test suites (`78` main Java classes) including `StompAuthChannelInterceptorTest` (`5`), `SignalingServiceTest` (`10`), `PollServiceTest` (`4`), `PollIntegrationTest` (`1`), `BreakoutRoomServiceTest` (`5`), `BreakoutRoomsIntegrationTest` (`1`), `RecordingServiceTest` (`6`), and `CloudRecordingIntegrationTest` (`1`) |
+| **Flyway & Hibernate Validation** | **Passed** | Migrations `V1`–`V7` validated cleanly against MySQL `8.0` (`ddl-auto: validate`) |
+| **Frontend Build (`npm run build`)** | **Passed** | `49` source files (`frontend/src`), `276` modules bundled by Vite in `5.92s` |
+| **Prompt 10 Full 12-Item E2E Integration Suite (`verify_prompt10_e2e.mjs`)** | **13 / 13 Passed (`0` console errors)** | Verified live against `:8080` + `:3000`: `#1a` 401 token clear w/o dashboard flash, `#1` register/login/schedule/dashboard, `#2` host self-video (no `joinToken` in `localStorage`), `#3` incognito guest waiting room, `#4` `ADMIT` token swap & mutual WebRTC video, `#5` host mute lock + unmute block, `#6` raise hand + lower all hands, `#7` screen share + remote `"Sharing"` badge + stop share, `#8` group + private DM chat, `#9` host End Meeting for All -> `/dashboard`, `#10` mid-call `F5` refresh rejoin + `?limit=50` history reload, `#11` offline disconnect -> STOMP reconnect & WebRTC video recovery, `#12` 3-way Mobile Chrome (`393x852`) + Desktop Edge (`msedge.exe` `1366x768`) + Host live video (`3/3` decoded frames on all clients; Desktop Firefox not installed on host) |
+| **Chrome + Windows 11 Edge Responsive Suite** | **13 / 13 Passed** | Verified real Chrome & Windows 11 `msedge.exe` plus emulated `iPhone 14 Pro`, `iPad Air`, `Pixel 7 Pro`, & `MacBook Pro 14"` viewports (Prompt 9 responsive & screenshot audit) |
+| **Accessibility & Zero-CLS (`Lighthouse 13.7.0` + `axe-core`)** | **100 / 100 (`0` CLS)** | Lighthouse Accessibility **100 / 100** (`Pre-Join` nav `CLS=0.00011`, `Live 5-Peer Call` snapshot `CLS=0`); `axe-core` **0 violations across all 6 tested states** |
