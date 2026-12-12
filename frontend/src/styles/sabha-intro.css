@@ -1,0 +1,83 @@
+/* Atmospheric Side Rays stage & logo dissolve keyframes for SabhaIntroPage (/). */
+
+.sabha-ray-intro-stage {
+  background: radial-gradient(
+    circle at 80% 18%,
+    #151c2a 0%,
+    #0a0e16 54%,
+    #05070c 100%
+  );
+}
+
+.sabha-logo-ray-contrast {
+  filter: drop-shadow(0 0 14px rgba(255, 245, 224, 0.48))
+    drop-shadow(0 0 3px rgba(255, 255, 255, 0.38));
+}
+
+.sabha-google-lockup-final {
+  animation: sabhaGoogleFinalBloom 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sabhaGoogleFinalBloom {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.sabha-google-sheen {
+  mask-image: url('/images/sabha-logo-intro.png');
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-image: url('/images/sabha-logo-intro.png');
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+}
+
+.sabha-google-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 28%,
+    rgba(255, 255, 255, 0.78) 48%,
+    rgba(217, 177, 95, 0.25) 54%,
+    transparent 74%
+  );
+  animation: sabhaGoogleSheenMove 1.15s 0.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sabhaGoogleSheenMove {
+  0% {
+    transform: translateX(-140%) skewX(-16deg);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(160%) skewX(-16deg);
+    opacity: 0;
+  }
+}
+
+.sabha-login-dissolve-light {
+  background-color: #f8f7f4;
+  animation: sabhaLoginFadeLight 0.5s ease-out forwards;
+}
+
+@keyframes sabhaLoginFadeLight {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

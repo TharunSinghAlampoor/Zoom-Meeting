@@ -1,0 +1,1113 @@
+/* Scoped Apple-inspired solid neutral theme (#F5F5F7 / #FFFFFF / #1D1D1F / #0071E3)
+   and Zoom Clone UI animations for Landing (/), Login (/login), and Register (/register). */
+
+.za-auth-root {
+  --bg-primary: #F8F7F4;
+  --bg-secondary: #FFFFFF;
+  --card-bg: rgba(255, 255, 255, 0.94);
+  --border: rgba(21, 32, 46, 0.08);
+  --text-primary: #15202E;
+  --text-secondary: #6B7280;
+  --accent: #0B5CFF;
+  --accent-hover: #094ED4;
+  --danger: #D70015;
+
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: clip;
+  background-color: #F8F7F4;
+  color: #15202E;
+  font-family: var(
+    --font-sans,
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif
+  );
+  padding-bottom: max(0.875rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .za-auth-root {
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.za-stage-box {
+  width: min(100%, 460px, 56vh);
+  width: min(100%, 460px, 56dvh);
+  aspect-ratio: 1 / 1;
+}
+
+@media (max-height: 540px) {
+  .za-compact-stage {
+    display: none;
+  }
+}
+
+.za-contrast-scrim {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background-color: rgba(245, 245, 247, 0.2);
+}
+
+@keyframes zaOrbDriftA {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(18px, -20px, 0);
+  }
+}
+
+@keyframes zaOrbDriftB {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-20px, 16px, 0);
+  }
+}
+
+@keyframes zaFloatBadge {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes zaCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes zaCardShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-7px, 0, 0);
+  }
+  40% {
+    transform: translate3d(6px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+@keyframes zaHeroFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zaPanelSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes zaBeaconPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.35;
+  }
+}
+
+@keyframes zaWaveBar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes zaReactionPop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.75);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-42px) scale(0.9);
+  }
+}
+
+@keyframes zaAuroraDrift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-2%, 2.5%, 0) scale(1.04);
+  }
+}
+
+@keyframes zaOrbDriftC {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(16px, 22px, 0) scale(1.06);
+  }
+}
+
+@keyframes zaEmblemFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes zaRingSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes zaFieldIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zaAlertIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes zaOrbitCw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes zaOrbitCcw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes zaShowcaseFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes zaTileDriftA {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(4px, -9px, 0);
+  }
+}
+
+@keyframes zaTileDriftB {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(-5px, 8px, 0);
+  }
+}
+
+@keyframes zaRingPulseSoft {
+  0%,
+  100% {
+    transform: scale(0.985);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+.za-orbit-cw {
+  animation: zaOrbitCw 26s linear infinite;
+}
+
+.za-orbit-ccw {
+  animation: zaOrbitCcw 19s linear infinite;
+}
+
+.za-showcase-float {
+  animation: zaShowcaseFloat 4.8s ease-in-out infinite;
+}
+
+.za-tile-float-a {
+  animation: zaTileDriftA 5.6s ease-in-out infinite;
+}
+
+.za-tile-float-b {
+  animation: zaTileDriftB 6.4s ease-in-out infinite;
+}
+
+.za-boy-leg-a {
+  animation: zaBoySwingA 0.48s ease-in-out infinite;
+}
+
+.za-boy-leg-b {
+  animation: zaBoySwingB 0.48s ease-in-out infinite;
+}
+
+.za-boy-arm-a {
+  animation: zaBoySwingB 0.48s ease-in-out infinite;
+}
+
+.za-boy-arm-b {
+  animation: zaBoySwingA 0.48s ease-in-out infinite;
+}
+
+.za-boy-breathe {
+  animation: zaBoyBreathe 3.2s ease-in-out infinite;
+}
+
+.za-boy-blink {
+  animation: zaBoyBlink 4.6s ease-in-out infinite;
+}
+
+@keyframes zaBoySwingA {
+  0%,
+  100% {
+    transform: rotate(-18deg);
+  }
+  50% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes zaBoySwingB {
+  0%,
+  100% {
+    transform: rotate(18deg);
+  }
+  50% {
+    transform: rotate(-18deg);
+  }
+}
+
+@keyframes zaBoyBreathe {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes zaBoyBlink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+
+.za-pulse-ring-1 {
+  animation: zaRingPulseSoft 4.2s ease-in-out infinite;
+}
+
+.za-pulse-ring-2 {
+  animation: zaRingPulseSoft 5.4s 0.6s ease-in-out infinite;
+}
+
+.za-pulse-ring-3 {
+  animation: zaRingPulseSoft 6.6s 1.2s ease-in-out infinite;
+}
+
+.za-aurora-drift {
+  animation: zaAuroraDrift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.za-orb-a {
+  animation: zaOrbDriftA 16s ease-in-out infinite;
+}
+
+.za-orb-b {
+  animation: zaOrbDriftB 20s ease-in-out infinite;
+}
+
+.za-orb-c {
+  animation: zaOrbDriftC 14s ease-in-out infinite;
+}
+
+.za-emblem-float {
+  animation: zaEmblemFloat 4s ease-in-out infinite;
+}
+
+.za-ring-spin {
+  animation: zaRingSpin 10s linear infinite;
+}
+
+.za-form-waiting .za-stagger-0,
+.za-form-waiting .za-stagger-1,
+.za-form-waiting .za-stagger-2,
+.za-form-waiting .za-stagger-3,
+.za-form-waiting .za-stagger-4 {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 12px, 0);
+}
+
+.za-form-ready .za-stagger-0 {
+  animation: zaFieldIn 0.44s 0.03s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-form-ready .za-stagger-1 {
+  animation: zaFieldIn 0.44s 0.09s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-form-ready .za-stagger-2 {
+  animation: zaFieldIn 0.44s 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-form-ready .za-stagger-3 {
+  animation: zaFieldIn 0.44s 0.21s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-form-ready .za-stagger-4 {
+  animation: zaFieldIn 0.44s 0.27s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-alert-enter {
+  animation: zaAlertIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.za-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(29, 29, 31, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 29, 31, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.za-float-chip {
+  animation: zaFloatBadge 5s ease-in-out infinite;
+}
+
+.za-hero-in {
+  animation: zaHeroFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.za-panel-swap {
+  animation: zaPanelSwap 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes zaFormPullReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -44px, 0) scale(0.965);
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(0, 6px, 0) scale(1.005);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes zaCordSway {
+  0%,
+  100% {
+    transform: rotate(-1.4deg);
+  }
+  50% {
+    transform: rotate(1.4deg);
+  }
+}
+
+@keyframes zaPulleyPulse {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes zaWireSignal {
+  0% {
+    stroke-dashoffset: 16;
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: -300;
+    opacity: 0.15;
+  }
+}
+
+@keyframes zaScreenGlint {
+  0%,
+  100% {
+    transform: translateX(-18px);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateX(74px);
+    opacity: 0.52;
+  }
+}
+
+.za-form-pull-waiting {
+  opacity: 0;
+  transform: translate3d(0, -44px, 0) scale(0.965);
+  pointer-events: none;
+}
+
+.za-form-pull-reveal {
+  animation: zaFormPullReveal 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes zaFormPullTug {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(0, 14px, 0) scale(0.992);
+  }
+  72% {
+    transform: translate3d(0, -4px, 0) scale(1.003);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.za-form-pull-tug {
+  animation: zaFormPullTug 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.za-cord-sway {
+  animation: zaCordSway 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.za-pulley-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: zaPulleyPulse 0.65s ease-out forwards;
+}
+
+.za-wire-signal {
+  animation: zaWireSignal 0.62s ease-out forwards;
+}
+
+.za-screen-glint {
+  animation: zaScreenGlint 6s ease-in-out infinite;
+}
+
+@media (max-height: 760px) and (min-width: 768px) {
+  .za-stage-section {
+    height: 340px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .za-form-pull-waiting {
+    opacity: 1 !important;
+    transform: none !important;
+    pointer-events: auto !important;
+  }
+
+  .za-form-pull-reveal,
+  .za-form-pull-tug,
+  .za-cord-sway,
+  .za-pulley-pulse,
+  .za-wire-signal,
+  .za-screen-glint {
+    animation: none !important;
+  }
+}
+
+.za-beacon {
+  animation: zaBeaconPulse 2.2s ease-in-out infinite;
+}
+
+.za-wave-bar {
+  transform-origin: bottom center;
+  animation: zaWaveBar 0.9s ease-in-out infinite;
+}
+
+.za-reaction-pop {
+  animation: zaReactionPop 1.8s ease-out forwards;
+}
+
+.za-reveal {
+  opacity: 0;
+  transform: translateY(20px);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.za-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.za-glass-border {
+  position: relative;
+  border-radius: 20px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background-color: rgba(255, 255, 255, 0.45);
+  box-shadow:
+    0 24px 56px -18px rgba(15, 23, 42, 0.15),
+    0 6px 18px -6px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition:
+    border-color 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.za-glass-border:focus-within {
+  border-color: rgba(11, 92, 255, 0.3);
+  box-shadow:
+    0 28px 64px -18px rgba(11, 92, 255, 0.18),
+    0 8px 22px -6px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.za-glass-surface {
+  position: relative;
+  overflow: hidden;
+  border-radius: 19px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(252, 251, 248, 0.82) 100%
+  );
+  -webkit-backdrop-filter: saturate(185%) blur(22px);
+  backdrop-filter: saturate(185%) blur(22px);
+}
+
+.za-readable-text {
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.5);
+}
+
+@media (min-width: 640px) {
+  .za-glass-border {
+    border-radius: 24px;
+  }
+
+  .za-glass-surface {
+    border-radius: 23px;
+  }
+}
+
+.za-card-enter {
+  animation: zaCardEnter 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.za-card-shake {
+  animation: zaCardShake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97) 1;
+}
+
+.za-bento-card {
+  position: relative;
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 24px;
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.08);
+}
+
+.za-bento-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1.5px solid rgba(0, 113, 227, 0.38);
+  box-shadow:
+    0 22px 44px -14px rgba(0, 113, 227, 0.22),
+    0 0 0 3px rgba(0, 113, 227, 0.08);
+  opacity: 0;
+}
+
+.za-input {
+  color-scheme: light;
+  min-height: 46px;
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1.5px solid rgba(15, 23, 42, 0.15);
+  color: #0F172A;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.za-input:-webkit-autofill,
+.za-input:-webkit-autofill:hover,
+.za-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #0F172A;
+  -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.98) inset;
+  caret-color: #0F172A;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+.za-input::placeholder {
+  color: #64748B;
+}
+
+.za-input:hover:not(:disabled):not(:focus) {
+  border-color: rgba(15, 23, 42, 0.32);
+  background-color: #FFFFFF;
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.03),
+    0 2px 6px -2px rgba(15, 23, 42, 0.07);
+}
+
+.za-input:focus {
+  border-color: #0B5CFF;
+  background-color: #FFFFFF;
+  box-shadow:
+    0 0 0 4px rgba(11, 92, 255, 0.16),
+    0 4px 12px -4px rgba(11, 92, 255, 0.14);
+  outline: none;
+}
+
+.za-input:active:not(:disabled) {
+  background-color: #FFFFFF;
+}
+
+.za-input:disabled {
+  cursor: not-allowed;
+  background-color: rgba(241, 245, 249, 0.85);
+  color: #64748B;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.za-input[aria-invalid='true'] {
+  border-color: #C81E1E;
+  background-color: rgba(254, 242, 242, 0.88);
+  box-shadow:
+    0 0 0 3px rgba(200, 30, 30, 0.11),
+    inset 0 1px 2px rgba(200, 30, 30, 0.04);
+}
+
+.za-input[aria-invalid='true']:hover:not(:disabled):not(:focus) {
+  border-color: #B91C1C;
+  background-color: rgba(254, 242, 242, 0.96);
+}
+
+.za-input[aria-invalid='true']:focus {
+  border-color: #B91C1C;
+  background-color: #FFFFFF;
+  box-shadow:
+    0 0 0 4px rgba(200, 30, 30, 0.18),
+    0 4px 12px -4px rgba(200, 30, 30, 0.14);
+}
+
+.za-btn {
+  min-height: 46px;
+}
+
+.za-btn-interactive {
+  position: relative;
+  overflow: hidden;
+}
+
+.za-btn-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 76%
+  );
+  transform: translate3d(-135%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .za-btn-interactive:hover:not(:disabled)::after {
+    opacity: 1;
+    transform: translate3d(135%, 0, 0);
+  }
+}
+
+.za-btn:focus-visible,
+.za-header-pill:focus-visible,
+.za-focus-ring:focus-visible {
+  outline: 2px solid #0B5CFF;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(11, 92, 255, 0.18);
+}
+
+/* ==========================================================================
+   Scroll Progress Bar, Frosted Scrolled Navbar & Showcase Visuals
+   ========================================================================== */
+
+.za-scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background-color: #0071E3;
+  transform-origin: left center;
+  z-index: 60;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.za-nav-shell {
+  position: relative;
+  border-radius: 24px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background-color: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  backdrop-filter: saturate(160%) blur(14px);
+}
+
+@media (min-width: 640px) {
+  .za-nav-shell {
+    border-radius: 9999px;
+  }
+}
+
+.za-nav-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: saturate(200%) blur(24px);
+  backdrop-filter: saturate(200%) blur(24px);
+  box-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.16),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.za-nav-shell.za-nav-scrolled::before {
+  opacity: 1;
+}
+
+.za-cta-gradient {
+  position: relative;
+  overflow: hidden;
+}
+
+.za-cta-gradient::before {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(circle at 20% 25%, rgba(0, 113, 227, 0.14), transparent 52%),
+    radial-gradient(circle at 82% 78%, rgba(90, 200, 250, 0.15), transparent 54%),
+    radial-gradient(circle at 50% 50%, rgba(0, 113, 227, 0.05), transparent 66%);
+  opacity: 0.85;
+}
+
+.za-btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.za-btn-shine::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 60%;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 80%
+  );
+  opacity: 0;
+  transform: translate3d(-140%, 0, 0);
+}
+
+/* ==========================================================================
+   Non-Essential Motion (Strictly transform & opacity, desktop/no-reduce safe)
+   ========================================================================== */
+
+@keyframes zaCtaGradientDrift {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: translate3d(-2%, -2%, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(2%, 2%, 0) scale(1.06);
+  }
+}
+
+@keyframes zaBtnShineSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-160%, 0, 0);
+  }
+  4% {
+    opacity: 0.95;
+  }
+  18% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .za-nav-shell::before {
+    transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .za-btn,
+  .za-header-pill {
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.2s ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .za-btn:hover:not(:disabled),
+    .za-header-pill:hover {
+      transform: translate3d(0, -1.5px, 0);
+    }
+  }
+
+  .za-btn:active:not(:disabled),
+  .za-header-pill:active {
+    transform: translate3d(0, 1px, 0) scale(0.985);
+  }
+
+  .za-bento-card {
+    transition:
+      opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .za-bento-card::after {
+    transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .za-bento-icon {
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (min-width: 640px) {
+    .za-cta-gradient::before {
+      animation: zaCtaGradientDrift 12s ease-in-out infinite;
+      will-change: transform, opacity;
+    }
+
+    .za-btn-shine::after {
+      animation: zaBtnShineSweep 5.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      will-change: transform, opacity;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .za-bento-card:hover {
+      transform: translateY(-6px);
+    }
+
+    .za-bento-card.za-reveal.is-visible:hover {
+      transition-delay: 0ms !important;
+    }
+
+    .za-bento-card:hover::after {
+      opacity: 1;
+    }
+
+    .za-bento-card:hover .za-bento-icon {
+      transform: scale(1.1) rotate(-6deg);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .za-aurora-drift,
+  .za-boy-leg-a,
+  .za-boy-leg-b,
+  .za-boy-arm-a,
+  .za-boy-arm-b,
+  .za-boy-breathe,
+  .za-boy-blink,
+  .za-orbit-cw,
+  .za-orbit-ccw,
+  .za-showcase-float,
+  .za-tile-float-a,
+  .za-tile-float-b,
+  .za-pulse-ring-1,
+  .za-pulse-ring-2,
+  .za-pulse-ring-3,
+  .za-orb-a,
+  .za-orb-b,
+  .za-orb-c,
+  .za-emblem-float,
+  .za-ring-spin,
+  .za-form-ready .za-stagger-0,
+  .za-form-ready .za-stagger-1,
+  .za-form-ready .za-stagger-2,
+  .za-form-ready .za-stagger-3,
+  .za-form-ready .za-stagger-4,
+  .za-alert-enter,
+  .za-form-waiting .za-stagger-0,
+  .za-form-waiting .za-stagger-1,
+  .za-form-waiting .za-stagger-2,
+  .za-form-waiting .za-stagger-3,
+  .za-form-waiting .za-stagger-4,
+  .za-float-chip,
+  .za-card-enter,
+  .za-card-shake,
+  .za-hero-in,
+  .za-panel-swap,
+  .za-beacon,
+  .za-wave-bar,
+  .za-reaction-pop,
+  .za-cta-gradient::before,
+  .za-btn-shine::after {
+    animation: none !important;
+  }
+
+  .za-btn-shine::after {
+    opacity: 0 !important;
+  }
+
+  .za-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .za-form-waiting .za-stagger-0,
+  .za-form-waiting .za-stagger-1,
+  .za-form-waiting .za-stagger-2,
+  .za-form-waiting .za-stagger-3,
+  .za-form-waiting .za-stagger-4 {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .za-btn-interactive::after {
+    display: none !important;
+  }
+
+  .za-nav-shell::before,
+  .za-bento-card,
+  .za-bento-card::after,
+  .za-bento-icon,
+  .za-glass-border,
+  .za-input,
+  .za-btn,
+  .za-header-pill {
+    transition: none !important;
+    transform: none !important;
+  }
+}

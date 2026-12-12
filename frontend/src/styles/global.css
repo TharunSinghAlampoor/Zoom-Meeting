@@ -1,0 +1,668 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16.5px;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg-primary);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  font-size: 15.5px;
+  line-height: 1.5;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Dark thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-tertiary) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--bg-tertiary);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border);
+}
+
+/* --- Keyframes & Motion (Prompt 9) --- */
+@keyframes zmTileEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes zmReactionFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.75);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.35);
+  }
+  75% {
+    opacity: 0.95;
+    transform: translate(-50%, -58px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -78px) scale(0.7);
+  }
+}
+
+@keyframes zmHandPulse {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes zmPanelSlideX {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes zmSheetSlideY {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zmBannerSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.zm-tile-enter {
+  animation: zmTileEnter 150ms ease forwards;
+}
+
+.zm-banner-slide-down {
+  animation: zmBannerSlideDown 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.zm-reaction-float {
+  animation: zmReactionFloat 2.4s ease-out forwards;
+}
+
+.zm-hand-pulse {
+  animation: zmHandPulse 500ms ease-out 1;
+}
+
+/* --- Core Zoom Layout & Surface Primitives --- */
+.zm-surface {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--fg-primary);
+}
+
+.zm-input {
+  width: 100%;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--fg-primary);
+  padding: 8px 12px;
+  font-size: 0.875rem;
+  transition: border-color var(--transition);
+}
+
+.zm-input::placeholder {
+  color: var(--fg-secondary);
+  opacity: 0.75;
+}
+
+.zm-input:focus {
+  border-color: var(--accent);
+}
+
+.zm-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background-color: var(--accent-hover);
+  color: var(--fg-primary);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  font-weight: 600;
+  transition: background-color var(--transition), opacity var(--transition);
+}
+
+.zm-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent);
+}
+
+.zm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.zm-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background-color: var(--danger-hover);
+  color: var(--fg-primary);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  font-weight: 600;
+  transition: background-color var(--transition), opacity var(--transition);
+}
+
+.zm-btn-danger:hover:not(:disabled) {
+  background-color: var(--danger);
+}
+
+.zm-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background-color: var(--bg-tertiary);
+  color: var(--fg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-weight: 500;
+  transition: background-color var(--transition), border-color var(--transition);
+}
+
+.zm-btn-secondary:hover:not(:disabled) {
+  background-color: #383838;
+  border-color: var(--fg-muted);
+}
+
+/* Meeting Shell */
+.zm-meeting-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+}
+
+/* TopBar */
+.zm-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 16px;
+  background: linear-gradient(180deg, rgba(26, 26, 26, 0.96) 0%, rgba(26, 26, 26, 0.72) 75%, transparent 100%);
+  transition: opacity var(--transition), transform var(--transition);
+}
+
+.zm-topbar.is-hidden {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+
+.zm-topbar:hover,
+.zm-topbar:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* BottomToolbar */
+.zm-toolbar-wrap {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: calc(100vw - 24px);
+  transition: opacity var(--transition), transform var(--transition);
+}
+
+.zm-toolbar-wrap.is-hidden {
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+}
+
+.zm-toolbar-wrap:hover,
+.zm-toolbar-wrap:focus-within {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.zm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--toolbar-h);
+  padding: 0 12px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow-x: auto;
+}
+
+.zm-tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius);
+  border: none;
+  background-color: transparent;
+  color: var(--fg-primary);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.zm-tool-btn:hover:not(:disabled) {
+  background-color: var(--bg-tertiary);
+}
+
+.zm-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.zm-tool-btn.is-active {
+  background-color: var(--accent-hover);
+  color: var(--fg-primary);
+}
+
+.zm-tool-btn.is-off {
+  color: var(--danger);
+}
+
+.zm-tool-btn.is-off:hover:not(:disabled) {
+  background-color: rgba(235, 57, 65, 0.14);
+}
+
+.zm-tool-leave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  border-radius: var(--radius);
+  border: none;
+  background-color: var(--danger-hover);
+  color: var(--fg-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.zm-tool-leave:hover:not(:disabled) {
+  background-color: var(--danger);
+}
+
+/* VideoTile */
+.zm-tile {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  background-color: #1A1D24;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color var(--transition), transform var(--transition);
+}
+
+.zm-stage-container {
+  container-type: size;
+  width: 100%;
+  height: 100%;
+}
+
+.zm-tile.is-full-stage {
+  aspect-ratio: auto;
+  min-height: 0;
+  margin: 0 auto;
+}
+
+.zm-tile.is-full-stage.is-video-active {
+  width: min(100cqw, calc(100cqh * var(--zm-tile-ar, 1.7778)));
+  height: min(100cqh, calc(100cqw / var(--zm-tile-ar, 1.7778)));
+}
+
+.zm-tile.is-full-stage.is-camera-off {
+  width: min(100cqw, 640px, calc(100cqh * 16 / 9));
+  height: min(100cqh, 360px, calc(100cqw * 9 / 16));
+}
+
+.zm-tile.is-speaking {
+  border-color: var(--success);
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.45), var(--shadow);
+}
+
+/* Animate UI inspired micro-animations on call control buttons */
+@keyframes zmIconPop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+@keyframes zmIconLift {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes zmIconWave {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-11deg); }
+  65% { transform: rotate(9deg); }
+}
+
+@keyframes zmIconExitSlide {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(2.5px); }
+}
+
+@keyframes zmIconDotBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+.zm-icon-trigger .zm-anim-gear {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zm-icon-trigger:hover .zm-anim-pop {
+  animation: zmIconPop 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zm-icon-trigger:hover .zm-anim-lift {
+  animation: zmIconLift 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zm-icon-trigger:hover .zm-anim-wave {
+  transform-origin: bottom center;
+  animation: zmIconWave 480ms ease-in-out;
+}
+
+.zm-icon-trigger:hover .zm-anim-exit {
+  animation: zmIconExitSlide 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zm-icon-trigger:hover .zm-anim-gear {
+  transform: rotate(45deg);
+}
+
+.zm-icon-trigger:hover .zm-anim-dot-1 {
+  animation: zmIconDotBounce 360ms ease 0ms;
+}
+
+.zm-icon-trigger:hover .zm-anim-dot-2 {
+  animation: zmIconDotBounce 360ms ease 70ms;
+}
+
+.zm-icon-trigger:hover .zm-anim-dot-3 {
+  animation: zmIconDotBounce 360ms ease 140ms;
+}
+
+.zm-tile.is-clickable {
+  cursor: pointer;
+}
+
+.zm-tile.is-clickable:hover {
+  border-color: var(--accent);
+}
+
+.zm-tile-name {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  color: var(--fg-primary);
+}
+
+.zm-tile-actions {
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+
+.zm-tile:hover .zm-tile-actions,
+.zm-tile:focus-within .zm-tile-actions {
+  opacity: 1;
+}
+
+/* Side Panel base (Mobile < 769px bottom sheet default; Tablet/Desktop rules in responsive.css) */
+.zm-side-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 70vh;
+  background-color: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+  box-shadow: var(--shadow);
+  animation: zmSheetSlideY 180ms ease forwards;
+}
+
+/* Gallery Grid base (breakpoint column counts live in responsive.css) */
+.zm-gallery-grid {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin: 0 auto;
+  align-content: center;
+}
+
+.zm-gallery-grid[data-cols='1'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  container-type: size;
+}
+
+/* Floating Screen Share Bar */
+.zm-share-bar {
+  position: fixed;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background-color: var(--accent-hover);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: grab;
+  user-select: none;
+}
+
+.zm-share-bar:active {
+  cursor: grabbing;
+}
+
+/* --- Prompt 16B: Zoom Workplace Light Design System + General Theme Support --- */
+:root {
+  --zm-chat-font-size: 14px;
+  --zm-video-font-size: 13.5px;
+  --zm-avatar-bg: #0B5CFF;
+  --zm-avatar-ring: rgba(11, 92, 255, 0.35);
+}
+
+.zm-workplace-theme {
+  background-color: #F7F8FA;
+  color: #111827;
+  color-scheme: light;
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme {
+  background-color: #111317;
+  color: #F3F4F6;
+  color-scheme: dark;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme header {
+  background-color: #16181D;
+  border-color: #272B36;
+  color: #F3F4F6;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme .bg-white {
+  background-color: #1A1D24 !important;
+  color: #F3F4F6;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme .bg-\[\#F7F8FA\],
+html[data-workplace-theme='dark'] .zm-workplace-theme .bg-\[\#ECEEF1\],
+html[data-workplace-theme='dark'] .zm-workplace-theme .bg-\[\#F2F3F5\] {
+  background-color: #16181D !important;
+  color: #E5E7EB;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme .border-\[\#E5E7EB\] {
+  border-color: #2C313E !important;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme .text-\[\#111827\] {
+  color: #F9FAFB !important;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme .text-\[\#6B7280\],
+html[data-workplace-theme='dark'] .zm-workplace-theme .text-\[\#374151\] {
+  color: #CBD5E1 !important;
+}
+
+.sabha-brand-dark {
+  display: none;
+}
+
+html[data-workplace-theme='dark'] .sabha-brand-light {
+  display: none;
+}
+
+html[data-workplace-theme='dark'] .sabha-brand-dark {
+  display: block;
+}
+
+html[data-workplace-theme='dark'] .sabha-wordmark-ink {
+  color: #F7F5EF !important;
+}
+
+html[data-workplace-theme='dark'] .sabha-tagline-ink {
+  color: rgba(247, 245, 239, 0.85) !important;
+}
+
+html[data-workplace-theme='dark'] .zm-workplace-theme input,
+html[data-workplace-theme='dark'] .zm-workplace-theme select,
+html[data-workplace-theme='dark'] .zm-workplace-theme textarea {
+  background-color: #111317;
+  color: #F9FAFB;
+  border-color: #333A48;
+}
+
+.zm-workplace-theme * {
+  scrollbar-width: thin;
+  scrollbar-color: #D1D5DB transparent;
+}
+
+.zm-workplace-theme *::-webkit-scrollbar-thumb {
+  background-color: #D1D5DB;
+}
+
+.zm-workplace-theme *::-webkit-scrollbar-thumb:hover {
+  background-color: #9CA3AF;
+}
+
+.zm-workplace-theme *:focus-visible {
+  outline: 2px solid #0B5CFF;
+  outline-offset: 2px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
