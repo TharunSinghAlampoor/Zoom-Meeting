@@ -22,4 +22,21 @@ public class JoinMeetingResponse {
     private MeetingParticipant.Role role;
     private MeetingParticipant.Status status;
     private Meeting.Status meetingStatus;
+    private String mediaMode;
+    private String livekitToken;
+    private String livekitUrl;
+    private String hostPasscode;
+    private MeetingSummary meeting;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class MeetingSummary {
+        private String code;
+        private String title;
+        private String hostName;
+        private boolean waitingRoomEnabled;
+        private boolean locked;
+    }
 }

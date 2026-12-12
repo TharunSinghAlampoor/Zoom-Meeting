@@ -5,6 +5,9 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
 
+/**
+ * Extracts authenticated user IDs from Spring Security Authentication principals cleanly.
+ */
 public final class SecurityUtils {
 
     private SecurityUtils() {

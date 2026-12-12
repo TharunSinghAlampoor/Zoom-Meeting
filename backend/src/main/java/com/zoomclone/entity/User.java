@@ -35,11 +35,39 @@ public class User {
     @Column(nullable = false, unique = true, length = 255)
     private String email;
 
-    @Column(name = "password_hash", nullable = false, length = 255)
+    @Column(name = "password_hash", length = 255)
     private String passwordHash;
 
-    @Column(name = "avatar_url", length = 512)
+    @Column(name = "auth_provider", nullable = false, length = 32)
+    @Builder.Default
+    private String authProvider = "LOCAL";
+
+    @Column(name = "avatar_url", columnDefinition = "MEDIUMTEXT")
     private String avatarUrl;
+
+    @Column(name = "preferences_json", columnDefinition = "MEDIUMTEXT")
+    private String preferencesJson;
+
+    @Column(name = "is_admin", nullable = false)
+    @Builder.Default
+    private boolean isAdmin = false;
+
+    @Column(name = "is_banned", nullable = false)
+    @Builder.Default
+    private boolean isBanned = false;
+
+    @Column(name = "email_verified", nullable = false)
+    @Builder.Default
+    private boolean emailVerified = false;
+
+    @Column(name = "otp_code", length = 12)
+    private String otpCode;
+
+    @Column(name = "otp_purpose", length = 24)
+    private String otpPurpose;
+
+    @Column(name = "otp_expires_at")
+    private Instant otpExpiresAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

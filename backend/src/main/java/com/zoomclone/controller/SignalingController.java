@@ -1,5 +1,7 @@
 package com.zoomclone.controller;
 
+import com.zoomclone.dto.BreakoutActionRequest;
+import com.zoomclone.dto.CaptionRequest;
 import com.zoomclone.dto.ChatMessageRequest;
 import com.zoomclone.dto.HostActionRequest;
 import com.zoomclone.dto.MediaStateRequest;
@@ -7,9 +9,10 @@ import com.zoomclone.dto.RaiseHandRequest;
 import com.zoomclone.dto.ReactionRequest;
 import com.zoomclone.dto.SignalMessage;
 import com.zoomclone.security.StompPrincipal;
+import com.zoomclone.service.BreakoutService;
 import com.zoomclone.service.SignalingService;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
@@ -23,16 +26,29 @@ import java.time.Instant;
 import java.util.Map;
 
 @Controller
-@RequiredArgsConstructor
 public class SignalingController {
 
     private final SignalingService signalingService;
+    private final BreakoutService breakoutService;
+
+    public SignalingController(SignalingService signalingService) {
+        this(signalingService, null);
+    }
+
+    @Autowired
+    public SignalingController(
+            SignalingService signalingService,
+            @Autowired(required = false) BreakoutService breakoutService) {
+        this.signalingService = signalingService;
+        this.breakoutService = breakoutService;
+    }
 
     @MessageMapping("/room/{code}/join")
     public void join(
             @DestinationVariable String code,
             Principal principal,
-            @Header("simpSessionId") String sessionId) {
+            @Header("simpSessionId") String sessionId,
+            @Payload(required = false) Map<String, Object> metadata) {
         signalingService.joinRoom(code, asStompPrincipal(principal), sessionId);
     }
 
@@ -68,6 +84,14 @@ public class SignalingController {
         signalingService.sendReaction(code, asStompPrincipal(principal), request);
     }
 
+    @MessageMapping("/room/{code}/caption")
+    public void caption(
+            @DestinationVariable String code,
+            Principal principal,
+            @Valid @Payload CaptionRequest request) {
+        signalingService.sendCaption(code, asStompPrincipal(principal), request);
+    }
+
     @MessageMapping("/room/{code}/raise-hand")
     public void raiseHand(
             @DestinationVariable String code,
@@ -90,6 +114,17 @@ public class SignalingController {
             Principal principal,
             @Valid @Payload HostActionRequest request) {
         signalingService.handleHostAction(code, asStompPrincipal(principal), request);
+    }
+
+    @MessageMapping("/room/{code}/breakout")
+    public void breakoutAction(
+            @DestinationVariable String code,
+            Principal principal,
+            @Valid @Payload BreakoutActionRequest request) {
+        if (breakoutService == null) {
+            throw new IllegalStateException("Breakout service is unavailable");
+        }
+        breakoutService.handleStompBreakoutAction(code, asStompPrincipal(principal), request);
     }
 
     @MessageExceptionHandler

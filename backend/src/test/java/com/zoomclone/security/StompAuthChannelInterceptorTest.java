@@ -147,4 +147,34 @@ class StompAuthChannelInterceptorTest {
         assertThatThrownBy(() -> interceptor.preSend(waitingMsg, channel))
                 .isInstanceOf(AccessDeniedException.class);
     }
+
+    @Test
+    void connect_withWaitingToken_allowsConnect_butRejectsRoomSend() {
+        String waitingToken = jwtUtil.generateWaitingToken(55L, "123-456-7890", MeetingParticipant.Role.PARTICIPANT);
+        MeetingParticipant waiting = MeetingParticipant.builder()
+                .id(55L)
+                .status(MeetingParticipant.Status.WAITING)
+                .build();
+        when(participantRepository.findByIdAndMeetingMeetingCode(55L, "123-456-7890"))
+                .thenReturn(Optional.of(waiting));
+
+        StompHeaderAccessor connectAccessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        connectAccessor.addNativeHeader("Authorization", "Bearer " + waitingToken);
+        connectAccessor.setLeaveMutable(true);
+        Message<byte[]> connectMsg = MessageBuilder.createMessage(new byte[0], connectAccessor.getMessageHeaders());
+        interceptor.preSend(connectMsg, channel);
+
+        StompPrincipal waitingPrincipal = (StompPrincipal) connectAccessor.getUser();
+        assertThat(waitingPrincipal).isNotNull();
+        assertThat(waitingPrincipal.isWaiting()).isTrue();
+
+        StompHeaderAccessor sendAccessor = StompHeaderAccessor.create(StompCommand.SEND);
+        sendAccessor.setDestination("/app/room/123-456-7890/join");
+        sendAccessor.setUser(waitingPrincipal);
+        sendAccessor.setLeaveMutable(true);
+        Message<byte[]> sendMsg = MessageBuilder.createMessage(new byte[0], sendAccessor.getMessageHeaders());
+
+        assertThatThrownBy(() -> interceptor.preSend(sendMsg, channel))
+                .isInstanceOf(AccessDeniedException.class);
+    }
 }

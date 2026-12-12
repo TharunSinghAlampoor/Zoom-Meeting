@@ -22,6 +22,8 @@ public class UpdateMeetingRequest {
 
     private Boolean clearPasscode;
 
+    private Boolean regeneratePasscode;
+
     private Boolean locked;
 
     private Boolean waitingRoomEnabled;

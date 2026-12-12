@@ -11,4 +11,9 @@ public class MediaStateRequest {
 
     private Boolean micEnabled;
     private Boolean cameraEnabled;
+    private Boolean screenSharing;
+
+    public MediaStateRequest(Boolean micEnabled, Boolean cameraEnabled) {
+        this(micEnabled, cameraEnabled, null);
+    }
 }

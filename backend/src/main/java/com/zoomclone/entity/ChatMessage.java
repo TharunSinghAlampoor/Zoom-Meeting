@@ -39,6 +39,12 @@ public class ChatMessage {
     @JoinColumn(name = "sender_id")
     private User sender;
 
+    @Column(name = "sender_participant_id")
+    private Long senderParticipantId;
+
+    @Column(name = "recipient_participant_id")
+    private Long recipientParticipantId;
+
     @Column(name = "sender_name", nullable = false, length = 100)
     private String senderName;
 

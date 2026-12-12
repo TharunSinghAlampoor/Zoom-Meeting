@@ -1,5 +1,6 @@
 package com.zoomclone.service;
 
+import com.zoomclone.dto.CaptionRequest;
 import com.zoomclone.dto.ChatMessageRequest;
 import com.zoomclone.dto.ChatMessageResponse;
 import com.zoomclone.dto.HostActionRequest;
@@ -12,12 +13,16 @@ import com.zoomclone.dto.SignalMessage;
 import com.zoomclone.entity.ChatMessage;
 import com.zoomclone.entity.Meeting;
 import com.zoomclone.entity.MeetingParticipant;
+import com.zoomclone.entity.Recording;
 import com.zoomclone.repository.ChatMessageRepository;
 import com.zoomclone.repository.MeetingParticipantRepository;
 import com.zoomclone.repository.MeetingRepository;
+import com.zoomclone.repository.RecordingRepository;
 import com.zoomclone.security.JwtUtil;
 import com.zoomclone.security.StompPrincipal;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -33,39 +38,111 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Service
-@RequiredArgsConstructor
-public class SignalingService {
+@Slf4j
+public class SignalingService implements RoomEventPublisher {
 
-    private static final Set<String> ALLOWED_SIGNAL_TYPES = Set.of("offer", "answer", "ice-candidate");
+    private static final Set<String> ALLOWED_SIGNAL_TYPES =
+            Set.of("offer", "answer", "ice-candidate", "e2ee-key");
 
     private final SimpMessagingTemplate messagingTemplate;
     private final MeetingRepository meetingRepository;
     private final MeetingParticipantRepository participantRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final JwtUtil jwtUtil;
+    private final LiveKitService liveKitService;
+    private final String configuredMediaMode;
+    private final int sfuThreshold;
+    private final RecordingRepository recordingRepository;
+    private final EmailService emailService;
+
+    public SignalingService(
+            SimpMessagingTemplate messagingTemplate,
+            MeetingRepository meetingRepository,
+            MeetingParticipantRepository participantRepository,
+            ChatMessageRepository chatMessageRepository) {
+        this(messagingTemplate, meetingRepository, participantRepository, chatMessageRepository, null, null, "mesh", 4);
+    }
+
+    public SignalingService(
+            SimpMessagingTemplate messagingTemplate,
+            MeetingRepository meetingRepository,
+            MeetingParticipantRepository participantRepository,
+            ChatMessageRepository chatMessageRepository,
+            JwtUtil jwtUtil,
+            LiveKitService liveKitService,
+            String configuredMediaMode,
+            int sfuThreshold) {
+        this(
+                messagingTemplate,
+                meetingRepository,
+                participantRepository,
+                chatMessageRepository,
+                jwtUtil,
+                liveKitService,
+                configuredMediaMode,
+                sfuThreshold,
+                null,
+                null);
+    }
+
+    @Autowired
+    public SignalingService(
+            SimpMessagingTemplate messagingTemplate,
+            MeetingRepository meetingRepository,
+            MeetingParticipantRepository participantRepository,
+            ChatMessageRepository chatMessageRepository,
+            @Autowired(required = false) JwtUtil jwtUtil,
+            @Autowired(required = false) LiveKitService liveKitService,
+            @Value("${app.media.mode:mesh}") String configuredMediaMode,
+            @Value("${app.media.sfu-threshold:4}") int sfuThreshold,
+            @Autowired(required = false) RecordingRepository recordingRepository,
+            @Autowired(required = false) EmailService emailService) {
+        this.messagingTemplate = messagingTemplate;
+        this.meetingRepository = meetingRepository;
+        this.participantRepository = participantRepository;
+        this.chatMessageRepository = chatMessageRepository;
+        this.jwtUtil = jwtUtil;
+        this.liveKitService = liveKitService;
+        this.configuredMediaMode = configuredMediaMode;
+        this.sfuThreshold = sfuThreshold;
+        this.recordingRepository = recordingRepository;
+        this.emailService = emailService;
+    }
 
     private final ConcurrentHashMap<String, Room> rooms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ActiveSession> activeSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, String> breakoutMemberRooms = new ConcurrentHashMap<>();
 
     private record ActiveSession(String meetingCode, Long participantId) {
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public void joinRoom(String code, StompPrincipal principal, String sessionId) {
-        MeetingParticipant participant = resolveAdmittedParticipant(code, principal);
+        MeetingParticipant participant = resolveJoinableParticipant(code, principal);
         if (participant.getMeeting().getStatus() == Meeting.Status.ENDED) {
             throw new IllegalStateException("Meeting has ended");
         }
+        boolean wasLeft = participant.getStatus() == MeetingParticipant.Status.LEFT;
+        if (wasLeft) {
+            participant.setStatus(MeetingParticipant.Status.ADMITTED);
+            participant.setLeftAt(null);
+            participant = participantRepository.save(participant);
+        }
 
+        String avatarUrl = participant.getUser() != null ? participant.getUser().getAvatarUrl() : null;
         RoomParticipantDto dto = RoomParticipantDto.builder()
                 .id(participant.getId())
                 .displayName(participant.getDisplayName())
                 .role(participant.getRole())
+                .avatarUrl(avatarUrl)
                 .micEnabled(true)
                 .cameraEnabled(true)
                 .handRaised(false)
+                .mutedByHost(false)
                 .build();
 
         Room room = rooms.computeIfAbsent(code, Room::new);
+        boolean wasInRoom = room.containsParticipant(participant.getId());
         Room.JoinResult joinResult = room.join(dto);
 
         if (sessionId != null) {
@@ -77,11 +154,21 @@ public class SignalingService {
                 "/queue/peers",
                 joinResult.existingPeers());
         broadcastParticipants(code, joinResult.allParticipants());
+        if (wasLeft || wasInRoom) {
+            messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                    .type("PEER_JOINED")
+                    .meetingCode(code)
+                    .participantId(participant.getId())
+                    .displayName(participant.getDisplayName())
+                    .timestamp(Instant.now())
+                    .build());
+        }
     }
 
     @Transactional
     public void leaveRoom(String code, StompPrincipal principal, String sessionId) {
         Long participantId = resolveParticipantId(code, principal);
+        breakoutMemberRooms.remove(participantId);
         removeParticipantAndMarkLeft(code, participantId, sessionId);
     }
 
@@ -99,10 +186,17 @@ public class SignalingService {
                         && s.participantId().equals(removedSession.participantId()));
 
         if (!hasAnotherSession) {
-            removeParticipantAndMarkLeft(
-                    removedSession.meetingCode(),
-                    removedSession.participantId(),
-                    null);
+            boolean isBreakoutRoom = JwtUtil.isBreakoutRoomCode(removedSession.meetingCode());
+            boolean movingToBreakout = !isBreakoutRoom
+                    && breakoutMemberRooms.containsKey(removedSession.participantId());
+            if (isBreakoutRoom || movingToBreakout) {
+                removeFromRoomAndBroadcast(removedSession.meetingCode(), removedSession.participantId());
+            } else {
+                removeParticipantAndMarkLeft(
+                        removedSession.meetingCode(),
+                        removedSession.participantId(),
+                        null);
+            }
         }
     }
 
@@ -136,8 +230,9 @@ public class SignalingService {
         Room room = requireRoom(code);
         Long senderId = resolveParticipantIdInRoom(code, principal, room);
 
+        String baseCode = JwtUtil.extractBaseMeetingCode(code);
         MeetingParticipant senderParticipant = participantRepository
-                .findByIdAndMeetingMeetingCode(senderId, code)
+                .findByIdAndMeetingMeetingCode(senderId, baseCode)
                 .orElseThrow(() -> new IllegalStateException("Participant not found in meeting"));
 
         if (senderParticipant.getStatus() != MeetingParticipant.Status.ADMITTED) {
@@ -151,6 +246,8 @@ public class SignalingService {
         ChatMessage entity = ChatMessage.builder()
                 .meeting(senderParticipant.getMeeting())
                 .sender(senderParticipant.getUser())
+                .senderParticipantId(senderId)
+                .recipientParticipantId(request.getRecipientId())
                 .senderName(senderParticipant.getDisplayName())
                 .content(request.getContent().trim())
                 .build();
@@ -200,6 +297,30 @@ public class SignalingService {
         messagingTemplate.convertAndSend("/topic/room/" + code, event);
     }
 
+    public void sendCaption(String code, StompPrincipal principal, CaptionRequest request) {
+        Room room = requireRoom(code);
+        Long senderId = resolveParticipantIdInRoom(code, principal, room);
+        RoomParticipantDto participant = room.getParticipant(senderId)
+                .orElseThrow(() -> new IllegalStateException("Participant not in room"));
+
+        String cleanText = request.getText() != null ? request.getText().trim() : "";
+        if (cleanText.isEmpty()) {
+            return;
+        }
+
+        RoomEventResponse event = RoomEventResponse.builder()
+                .type("CAPTION")
+                .meetingCode(code)
+                .participantId(senderId)
+                .displayName(participant.getDisplayName())
+                .captionText(cleanText)
+                .captionFinal(request.isFinal())
+                .timestamp(Instant.now())
+                .build();
+
+        messagingTemplate.convertAndSend("/topic/room/" + code, event);
+    }
+
     public void raiseHand(String code, StompPrincipal principal, RaiseHandRequest request) {
         Room room = requireRoom(code);
         Long senderId = resolveParticipantIdInRoom(code, principal, room);
@@ -223,7 +344,8 @@ public class SignalingService {
         RoomParticipantDto updated = room.updateMediaState(
                 senderId,
                 request.getMicEnabled(),
-                request.getCameraEnabled());
+                request.getCameraEnabled(),
+                request.getScreenSharing());
 
         RoomEventResponse event = RoomEventResponse.builder()
                 .type("MEDIA_STATE")
@@ -232,6 +354,7 @@ public class SignalingService {
                 .displayName(updated.getDisplayName())
                 .micEnabled(updated.isMicEnabled())
                 .cameraEnabled(updated.isCameraEnabled())
+                .screenSharing(updated.isScreenSharing())
                 .timestamp(Instant.now())
                 .build();
 
@@ -263,6 +386,7 @@ public class SignalingService {
                                 .participantId(actorId)
                                 .targetParticipantId(targetId)
                                 .micEnabled(false)
+                                .mutedByHost(true)
                                 .timestamp(now)
                                 .build());
                 broadcastParticipants(code, room.getParticipants());
@@ -273,18 +397,76 @@ public class SignalingService {
                         .targetParticipantId(targetId)
                         .displayName(updated.getDisplayName())
                         .micEnabled(false)
+                        .mutedByHost(true)
+                        .timestamp(now)
+                        .build());
+            }
+            case UNMUTE -> {
+                Long targetId = requireTargetId(request);
+                Room room = requireRoom(code);
+                RoomParticipantDto updated = room.unmute(targetId);
+                messagingTemplate.convertAndSendToUser(
+                        String.valueOf(targetId),
+                        "/queue/host-action",
+                        RoomEventResponse.builder()
+                                .type("UNMUTE")
+                                .meetingCode(code)
+                                .participantId(actorId)
+                                .targetParticipantId(targetId)
+                                .micEnabled(true)
+                                .mutedByHost(false)
+                                .timestamp(now)
+                                .build());
+                broadcastParticipants(code, room.getParticipants());
+                messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                        .type("UNMUTE")
+                        .meetingCode(code)
+                        .participantId(actorId)
+                        .targetParticipantId(targetId)
+                        .displayName(updated.getDisplayName())
+                        .micEnabled(true)
+                        .mutedByHost(false)
                         .timestamp(now)
                         .build());
             }
             case MUTE_ALL -> {
                 Room room = requireRoom(code);
                 List<RoomParticipantDto> participants = room.muteAllExcept(actorId);
+                for (RoomParticipantDto p : participants) {
+                    if (!p.getId().equals(actorId)) {
+                        messagingTemplate.convertAndSendToUser(
+                                String.valueOf(p.getId()),
+                                "/queue/host-action",
+                                RoomEventResponse.builder()
+                                        .type("MUTE_ALL")
+                                        .meetingCode(code)
+                                        .participantId(actorId)
+                                        .targetParticipantId(p.getId())
+                                        .micEnabled(false)
+                                        .mutedByHost(true)
+                                        .timestamp(now)
+                                        .build());
+                    }
+                }
                 broadcastParticipants(code, participants);
                 messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
                         .type("MUTE_ALL")
                         .meetingCode(code)
                         .participantId(actorId)
                         .micEnabled(false)
+                        .mutedByHost(true)
+                        .timestamp(now)
+                        .build());
+            }
+            case LOWER_ALL_HANDS -> {
+                Room room = requireRoom(code);
+                List<RoomParticipantDto> participants = room.lowerAllHands();
+                broadcastParticipants(code, participants);
+                messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                        .type("LOWER_ALL_HANDS")
+                        .meetingCode(code)
+                        .participantId(actorId)
+                        .handRaised(false)
                         .timestamp(now)
                         .build());
             }
@@ -317,10 +499,12 @@ public class SignalingService {
                         removeEvent);
                 messagingTemplate.convertAndSend("/topic/room/" + code, removeEvent);
             }
-            case LOCK -> {
+            case LOCK, UNLOCK -> {
                 Meeting meeting = meetingRepository.findByMeetingCode(code)
                         .orElseThrow(() -> new IllegalStateException("Meeting not found"));
-                boolean locked = request.getLocked() != null ? request.getLocked() : true;
+                boolean locked = request.getType() == HostActionRequest.ActionType.UNLOCK
+                        ? false
+                        : (request.getLocked() != null ? request.getLocked() : true);
                 meeting.setLocked(locked);
                 meetingRepository.save(meeting);
 
@@ -357,6 +541,34 @@ public class SignalingService {
                         .timestamp(now)
                         .build());
             }
+            case DEMOTE_CO_HOST -> {
+                if (actor.getRole() != MeetingParticipant.Role.HOST) {
+                    throw new AccessDeniedException("Only HOST can demote co-hosts");
+                }
+                Long targetId = requireTargetId(request);
+                MeetingParticipant target = findTargetParticipant(code, targetId);
+                if (target.getRole() == MeetingParticipant.Role.HOST) {
+                    throw new IllegalArgumentException("Cannot demote the meeting host");
+                }
+                target.setRole(MeetingParticipant.Role.PARTICIPANT);
+                participantRepository.save(target);
+
+                Room room = rooms.get(code);
+                if (room != null && room.containsParticipant(targetId)) {
+                    room.updateRole(targetId, MeetingParticipant.Role.PARTICIPANT);
+                    broadcastParticipants(code, room.getParticipants());
+                }
+
+                messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                        .type("DEMOTE_CO_HOST")
+                        .meetingCode(code)
+                        .participantId(actorId)
+                        .targetParticipantId(targetId)
+                        .displayName(target.getDisplayName())
+                        .role(MeetingParticipant.Role.PARTICIPANT)
+                        .timestamp(now)
+                        .build());
+            }
             case ADMIT -> {
                 Long targetId = requireTargetId(request);
                 MeetingParticipant target = findTargetParticipant(code, targetId);
@@ -364,6 +576,7 @@ public class SignalingService {
                     throw new IllegalStateException("Only WAITING participants can be admitted");
                 }
                 target.setStatus(MeetingParticipant.Status.ADMITTED);
+                target.setJoinedAt(now);
                 participantRepository.save(target);
 
                 Meeting meeting = target.getMeeting();
@@ -375,18 +588,67 @@ public class SignalingService {
                     meetingRepository.save(meeting);
                 }
 
+                String freshJoinToken = jwtUtil != null
+                        ? jwtUtil.generateJoinToken(target.getId(), code, target.getRole())
+                        : null;
+                boolean livekitReady = liveKitService != null && liveKitService.isConfigured();
+                int admittedCount = participantRepository
+                        .findByMeetingIdAndStatusIn(meeting.getId(), List.of(MeetingParticipant.Status.ADMITTED))
+                        .size();
+                boolean useSfu = MeetingService.resolveUseSfu(
+                        configuredMediaMode,
+                        admittedCount,
+                        sfuThreshold,
+                        livekitReady);
+                String freshLkToken = null;
+                String lkUrl = null;
+                if (useSfu && livekitReady) {
+                    liveKitService.ensureRoomCreatedSafely(code);
+                    freshLkToken = liveKitService.generateParticipantToken(
+                            target.getId(),
+                            target.getDisplayName(),
+                            target.getRole(),
+                            code);
+                    lkUrl = liveKitService.getClientWebSocketUrl();
+                }
+
+                RoomEventResponse admitChatEvent = RoomEventResponse.builder()
+                        .type("ADMITTED")
+                        .meetingCode(code)
+                        .participantId(actorId)
+                        .targetParticipantId(targetId)
+                        .displayName(target.getDisplayName())
+                        .joinToken(freshJoinToken)
+                        .mediaMode(useSfu ? "sfu" : "mesh")
+                        .livekitToken(freshLkToken)
+                        .livekitUrl(lkUrl)
+                        .timestamp(now)
+                        .build();
+                messagingTemplate.convertAndSendToUser(
+                        String.valueOf(targetId),
+                        "/queue/chat",
+                        admitChatEvent);
+
                 RoomEventResponse admitEvent = RoomEventResponse.builder()
                         .type("ADMIT")
                         .meetingCode(code)
                         .participantId(actorId)
                         .targetParticipantId(targetId)
                         .displayName(target.getDisplayName())
+                        .joinToken(freshJoinToken)
+                        .mediaMode(useSfu ? "sfu" : "mesh")
+                        .livekitToken(freshLkToken)
+                        .livekitUrl(lkUrl)
                         .timestamp(now)
                         .build();
                 messagingTemplate.convertAndSendToUser(
                         String.valueOf(targetId),
                         "/queue/host-action",
                         admitEvent);
+                Room room = rooms.get(code);
+                if (room != null) {
+                    broadcastParticipants(code, room.getParticipants());
+                }
                 messagingTemplate.convertAndSend("/topic/room/" + code, admitEvent);
             }
             case DENY -> {
@@ -395,16 +657,28 @@ public class SignalingService {
                 if (target.getStatus() != MeetingParticipant.Status.WAITING) {
                     throw new IllegalStateException("Only WAITING participants can be denied");
                 }
-                target.setStatus(MeetingParticipant.Status.REMOVED);
-                target.setLeftAt(now);
-                participantRepository.save(target);
+                String targetName = target.getDisplayName();
+                participantRepository.delete(target);
+
+                RoomEventResponse deniedEvent = RoomEventResponse.builder()
+                        .type("DENIED")
+                        .meetingCode(code)
+                        .participantId(actorId)
+                        .targetParticipantId(targetId)
+                        .displayName(targetName)
+                        .timestamp(now)
+                        .build();
+                messagingTemplate.convertAndSendToUser(
+                        String.valueOf(targetId),
+                        "/queue/chat",
+                        deniedEvent);
 
                 RoomEventResponse denyEvent = RoomEventResponse.builder()
                         .type("DENY")
                         .meetingCode(code)
                         .participantId(actorId)
                         .targetParticipantId(targetId)
-                        .displayName(target.getDisplayName())
+                        .displayName(targetName)
                         .timestamp(now)
                         .build();
                 messagingTemplate.convertAndSendToUser(
@@ -413,11 +687,168 @@ public class SignalingService {
                         denyEvent);
                 messagingTemplate.convertAndSend("/topic/room/" + code, denyEvent);
             }
+            case END -> {
+                if (actor.getRole() != MeetingParticipant.Role.HOST) {
+                    throw new AccessDeniedException("Only HOST can end the meeting for all");
+                }
+                String baseCode = JwtUtil.extractBaseMeetingCode(code);
+                Meeting meeting = meetingRepository.findByMeetingCode(baseCode)
+                        .orElseThrow(() -> new IllegalStateException("Meeting not found"));
+                meeting.setStatus(Meeting.Status.ENDED);
+                if (meeting.getEndedAt() == null) {
+                    meeting.setEndedAt(now);
+                }
+                Meeting saved = meetingRepository.save(meeting);
+                List<MeetingParticipant> activeParticipants = participantRepository.findByMeetingIdAndStatusIn(
+                        saved.getId(),
+                        List.of(MeetingParticipant.Status.ADMITTED, MeetingParticipant.Status.WAITING));
+                for (MeetingParticipant p : activeParticipants) {
+                    p.setStatus(MeetingParticipant.Status.LEFT);
+                    p.setLeftAt(now);
+                }
+                participantRepository.saveAll(activeParticipants);
+                breakoutMemberRooms.clear();
+                if (liveKitService != null) {
+                    liveKitService.deleteRoomSafely(baseCode);
+                }
+                notifyRecordingReadyIfPresent(saved);
+                notifyMeetingEnded(baseCode);
+                if (!baseCode.equals(code)) {
+                    notifyMeetingEnded(code);
+                }
+            }
+        }
+    }
+
+    private void notifyRecordingReadyIfPresent(Meeting meeting) {
+        if (emailService == null || recordingRepository == null || meeting.getRecordingReadySentAt() != null) {
+            return;
+        }
+        try {
+            List<Recording> recordings = recordingRepository.findByMeetingIdOrderByStartedAtDescIdDesc(meeting.getId());
+            Recording readyRecording = recordings.stream()
+                    .filter(r -> r.getStatus() == Recording.Status.COMPLETED || r.getStatus() == Recording.Status.READY)
+                    .findFirst()
+                    .orElse(null);
+            if (readyRecording != null && emailService.sendRecordingReady(meeting, readyRecording)) {
+                meeting.setRecordingReadySentAt(Instant.now());
+                meetingRepository.save(meeting);
+            }
+        } catch (Exception ex) {
+            log.warn("Unable to send recording-ready email after STOMP END for {}: {}", meeting.getMeetingCode(), ex.getMessage());
         }
     }
 
     public Optional<Room> getRoom(String code) {
         return Optional.ofNullable(rooms.get(code));
+    }
+
+    public void notifyWaitingParticipant(String code, Long participantId, String displayName) {
+        broadcastRoomEvent(code, "WAITING_JOIN", participantId, displayName, null);
+    }
+
+    /**
+     * Broadcasts a typed room event payload (recording, breakout rooms, polls) to subscribers on /topic/room/{code}.
+     */
+    public void broadcastRoomEvent(String code, String type, Long participantId, String displayName, Object payload) {
+        messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                .type(type)
+                .meetingCode(code)
+                .participantId(participantId)
+                .displayName(displayName)
+                .payload(payload)
+                .timestamp(Instant.now())
+                .build());
+    }
+
+    @Override
+    public void sendUserHostAction(Long participantId, String meetingCode, String type, String displayName, Object payload) {
+        if (participantId == null) {
+            return;
+        }
+        messagingTemplate.convertAndSendToUser(
+                String.valueOf(participantId),
+                "/queue/host-action",
+                RoomEventResponse.builder()
+                        .type(type)
+                        .meetingCode(meetingCode)
+                        .participantId(participantId)
+                        .targetParticipantId(participantId)
+                        .displayName(displayName)
+                        .payload(payload)
+                        .timestamp(Instant.now())
+                        .build());
+    }
+
+    @Override
+    public void setBreakoutAssignment(Long participantId, String breakoutRoomCode) {
+        if (participantId == null) {
+            return;
+        }
+        if (breakoutRoomCode == null || breakoutRoomCode.isBlank()) {
+            breakoutMemberRooms.remove(participantId);
+        } else {
+            breakoutMemberRooms.put(participantId, breakoutRoomCode);
+        }
+    }
+
+    @Override
+    public void clearBreakoutAssignmentsForMeeting(String meetingCode) {
+        if (meetingCode == null || meetingCode.isBlank()) {
+            return;
+        }
+        String prefix = meetingCode + "-breakout-";
+        breakoutMemberRooms.entrySet().removeIf(entry -> entry.getValue().startsWith(prefix));
+    }
+
+    @Override
+    public void broadcastPollEvent(String code, String type, Long participantId, String displayName, Object payload) {
+        messagingTemplate.convertAndSend("/topic/room/" + code + "/poll", RoomEventResponse.builder()
+                .type(type)
+                .meetingCode(code)
+                .participantId(participantId)
+                .displayName(displayName)
+                .payload(payload)
+                .timestamp(Instant.now())
+                .build());
+    }
+
+    public void notifyMeetingEnded(String code) {
+        rooms.remove(code);
+        activeSessions.entrySet().removeIf(entry -> entry.getValue().meetingCode().equals(code));
+        messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                .type("MEETING_ENDED")
+                .meetingCode(code)
+                .timestamp(Instant.now())
+                .build());
+    }
+
+    public void notifyMeetingSettingsUpdated(String code, boolean locked, boolean waitingRoomEnabled) {
+        notifyMeetingSettingsUpdated(code, locked, waitingRoomEnabled, null);
+    }
+
+    public void notifyMeetingSettingsUpdated(
+            String code,
+            boolean locked,
+            boolean waitingRoomEnabled,
+            Boolean passcodeRequired) {
+        messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                .type("MEETING_UPDATED")
+                .meetingCode(code)
+                .locked(locked)
+                .waitingRoomEnabled(waitingRoomEnabled)
+                .passcodeRequired(passcodeRequired)
+                .timestamp(Instant.now())
+                .build());
+    }
+
+    public void notifyMediaModeSwitch(String code, String mediaMode) {
+        messagingTemplate.convertAndSend("/topic/room/" + code, RoomEventResponse.builder()
+                .type("MEDIA_MODE_SWITCH")
+                .meetingCode(code)
+                .mediaMode(mediaMode)
+                .timestamp(Instant.now())
+                .build());
     }
 
     private void removeParticipantAndMarkLeft(String code, Long participantId, String sessionId) {
@@ -427,7 +858,7 @@ public class SignalingService {
 
         boolean removedFromRoom = removeFromRoomAndBroadcast(code, participantId);
 
-        participantRepository.findByIdAndMeetingMeetingCode(participantId, code)
+        participantRepository.findByIdAndMeetingMeetingCode(participantId, JwtUtil.extractBaseMeetingCode(code))
                 .ifPresent(participant -> {
                     if (participant.getStatus() == MeetingParticipant.Status.ADMITTED
                             || participant.getStatus() == MeetingParticipant.Status.WAITING) {
@@ -481,17 +912,35 @@ public class SignalingService {
     }
 
     private MeetingParticipant resolveAdmittedParticipant(String code, StompPrincipal principal) {
+        MeetingParticipant participant = resolveParticipantForRoom(code, principal);
+        if (participant.getStatus() != MeetingParticipant.Status.ADMITTED) {
+            throw new AccessDeniedException("Participant is not admitted to the room");
+        }
+        return participant;
+    }
+
+    private MeetingParticipant resolveJoinableParticipant(String code, StompPrincipal principal) {
+        MeetingParticipant participant = resolveParticipantForRoom(code, principal);
+        if (participant.getStatus() != MeetingParticipant.Status.ADMITTED
+                && participant.getStatus() != MeetingParticipant.Status.LEFT) {
+            throw new AccessDeniedException("Participant is not admitted to the room");
+        }
+        return participant;
+    }
+
+    private MeetingParticipant resolveParticipantForRoom(String code, StompPrincipal principal) {
         if (principal == null) {
             throw new AccessDeniedException("Authentication required");
         }
 
+        String baseCode = JwtUtil.extractBaseMeetingCode(code);
         MeetingParticipant participant;
         if (JwtUtil.TOKEN_TYPE_JOIN.equals(principal.getTokenType())) {
             if (!code.equals(principal.getMeetingCode())) {
                 throw new AccessDeniedException("Join token does not match room " + code);
             }
             participant = participantRepository
-                    .findByIdAndMeetingMeetingCode(principal.getParticipantId(), code)
+                    .findByIdAndMeetingMeetingCode(principal.getParticipantId(), baseCode)
                     .orElseThrow(() -> new AccessDeniedException("Participant not found"));
         } else {
             Long userId = principal.getUserId();
@@ -499,13 +948,10 @@ public class SignalingService {
                 throw new AccessDeniedException("User identity missing");
             }
             participant = participantRepository
-                    .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(code, userId)
-                    .orElseThrow(() -> new AccessDeniedException("Participant has not joined room " + code));
+                    .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(baseCode, userId)
+                    .orElseThrow(() -> new AccessDeniedException("Participant has not joined room " + baseCode));
         }
 
-        if (participant.getStatus() != MeetingParticipant.Status.ADMITTED) {
-            throw new AccessDeniedException("Participant is not admitted to the room");
-        }
         return participant;
     }
 
@@ -519,8 +965,9 @@ public class SignalingService {
             }
             return principal.getParticipantId();
         }
+        String baseCode = JwtUtil.extractBaseMeetingCode(code);
         return participantRepository
-                .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(code, principal.getUserId())
+                .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(baseCode, principal.getUserId())
                 .map(MeetingParticipant::getId)
                 .orElseThrow(() -> new AccessDeniedException("Participant not found for room"));
     }
@@ -534,7 +981,7 @@ public class SignalingService {
     }
 
     private MeetingParticipant findTargetParticipant(String code, Long targetId) {
-        return participantRepository.findByIdAndMeetingMeetingCode(targetId, code)
+        return participantRepository.findByIdAndMeetingMeetingCode(targetId, JwtUtil.extractBaseMeetingCode(code))
                 .orElseThrow(() -> new IllegalArgumentException("Target participant not found in meeting"));
     }
 

@@ -1,13 +1,16 @@
 server:
   port: ${PORT:8080}
+  forward-headers-strategy: framework
 
 spring:
+  config:
+    import: ${SPRING_CONFIG_IMPORT:optional:file:.env[.properties],optional:file:../.env[.properties]}
   application:
     name: zoom-clone-backend
   datasource:
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/zoomclone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:zoom}
+    password: ${DB_PASSWORD:zoompass}
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
@@ -19,6 +22,21 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 250MB
+      max-request-size: 250MB
+  mail:
+    host: smtp-relay.brevo.com
+    port: 587
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
 
 management:
   endpoints:
@@ -27,11 +45,73 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: when_authorized
+      show-details: always
+  health:
+    mail:
+      enabled: false
 
 app:
   jwt:
-    secret: ${JWT_SECRET}
+    secret: ${JWT_SECRET:dev-super-secret-jwt-key-that-is-at-least-32-characters-long}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+    refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
   cors:
     allowed-origins: ${FRONTEND_URL:http://localhost:3000}
+  media:
+    mode: ${APP_MEDIA_MODE:${MEDIA_MODE:auto}}
+    sfu-threshold: ${MEDIA_SFU_THRESHOLD:4}
+  mail:
+    from-address: ${MAIL_FROM:no-reply@zoomclone.local}
+    from-name: ${MAIL_FROM_NAME:Sabha Meetings}
+  cloudinary:
+    cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+    api-key: ${CLOUDINARY_API_KEY:}
+    api-secret: ${CLOUDINARY_API_SECRET:}
+  livekit:
+    url: ${LIVEKIT_URL:}
+    api-key: ${LIVEKIT_API_KEY:}
+    api-secret: ${LIVEKIT_API_SECRET:}
+    webhook-secret: ${LIVEKIT_WEBHOOK_SECRET:}
+    media-mode: ${app.media.mode}
+  recording:
+    storage-dir: ${RECORDING_STORAGE_DIR:./recordings}
+    public-base-url: ${RECORDING_PUBLIC_BASE_URL:}
+    ffmpeg-enabled: ${RECORDING_FFMPEG_ENABLED:false}
+    r2:
+      endpoint: ${R2_ENDPOINT:${STORAGE_ENDPOINT:}}
+      access-key-id: ${R2_ACCESS_KEY_ID:${STORAGE_ACCESS_KEY:}}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:${STORAGE_SECRET_KEY:}}
+      bucket: ${R2_BUCKET:${STORAGE_BUCKET:}}
+      region: ${R2_REGION:${STORAGE_REGION:auto}}
+      public-url: ${R2_PUBLIC_URL:}
+  email:
+    provider: ${EMAIL_PROVIDER:brevo}
+    api-key: ${EMAIL_API_KEY:}
+    from-address: ${EMAIL_FROM_ADDRESS:${MAIL_FROM:noreply@zoomclone.local}}
+    from-name: ${EMAIL_FROM_NAME:${MAIL_FROM_NAME:Sabha Meetings}}
+    base-url: ${EMAIL_BASE_URL:}
+    frontend-base-url: ${FRONTEND_URL:http://localhost:3000}
+    reminder-rate-ms: ${EMAIL_REMINDER_RATE_MS:300000}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    auth-requests-per-minute: ${RATE_LIMIT_AUTH_PER_MIN:10}
+    join-requests-per-minute: ${RATE_LIMIT_JOIN_PER_MIN:20}
+
+  oauth:
+    redirect-base-url: ${OAUTH_REDIRECT_BASE_URL:http://localhost:8080}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+    facebook:
+      client-id: ${FACEBOOK_CLIENT_ID:}
+      client-secret: ${FACEBOOK_CLIENT_SECRET:}
+    x:
+      client-id: ${X_CLIENT_ID:}
+      client-secret: ${X_CLIENT_SECRET:}
+    microsoft:
+      client-id: ${MICROSOFT_CLIENT_ID:}
+      client-secret: ${MICROSOFT_CLIENT_SECRET:}
+
+bucket4j:
+  enabled: false

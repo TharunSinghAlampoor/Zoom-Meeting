@@ -7,9 +7,11 @@ import com.zoomclone.dto.AuthResponse;
 import com.zoomclone.dto.CreateMeetingRequest;
 import com.zoomclone.dto.JoinMeetingRequest;
 import com.zoomclone.dto.JoinMeetingResponse;
+import com.zoomclone.dto.LoginRequest;
 import com.zoomclone.dto.MeetingResponse;
 import com.zoomclone.dto.RegisterRequest;
 import com.zoomclone.dto.SignalMessage;
+import com.zoomclone.dto.UserResponse;
 import com.zoomclone.entity.MeetingParticipant;
 import com.zoomclone.repository.MeetingParticipantRepository;
 import com.zoomclone.repository.MeetingRepository;
@@ -89,17 +91,25 @@ class WebSocketIntegrationTest {
     @Test
     void twoUsersConnectAndRelayOfferOverStomp() throws Exception {
         String email = "ws-host-" + UUID.randomUUID() + "@example.com";
-        ResponseEntity<AuthResponse> registerRes = restTemplate.postForEntity(
+        ResponseEntity<UserResponse> registerRes = restTemplate.postForEntity(
                 "/api/auth/register",
                 new RegisterRequest("WS Host", email, "password123"),
-                AuthResponse.class);
+                UserResponse.class);
         assertThat(registerRes.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        AuthResponse auth = registerRes.getBody();
+        UserResponse registeredUser = registerRes.getBody();
+        assertThat(registeredUser).isNotNull();
+        createdHostUserId = registeredUser.getId();
+
+        ResponseEntity<AuthResponse> loginRes = restTemplate.postForEntity(
+                "/api/auth/login",
+                new LoginRequest(email, "password123"),
+                AuthResponse.class);
+        assertThat(loginRes.getStatusCode()).isEqualTo(HttpStatus.OK);
+        AuthResponse auth = loginRes.getBody();
         assertThat(auth).isNotNull();
-        createdHostUserId = auth.getUser().getId();
 
         HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(auth.getToken());
+        headers.setBearerAuth(auth.getAccessToken());
         headers.setContentType(MediaType.APPLICATION_JSON);
 
         ResponseEntity<MeetingResponse> createRes = restTemplate.postForEntity(
@@ -192,6 +202,53 @@ class WebSocketIntegrationTest {
             assertThat(delivered.getFromId()).isEqualTo(hostJoin.getParticipantId());
             assertThat(delivered.getTargetId()).isEqualTo(guestJoin.getParticipantId());
             assertThat(delivered.getData().get("sdp").asText()).contains("v=0");
+
+            // Simulate transient guest disconnect -> LEFT in DB -> reconnect with same joinToken
+            CompletableFuture<JsonNode> guestRejoinedBoth = new CompletableFuture<>();
+            guestSession.disconnect();
+            long leftDeadline = System.currentTimeMillis() + 3000;
+            while (System.currentTimeMillis() < leftDeadline) {
+                boolean guestMarkedLeft = participantRepository.findById(guestJoin.getParticipantId())
+                        .map(p -> p.getStatus() == MeetingParticipant.Status.LEFT)
+                        .orElse(false);
+                if (guestMarkedLeft) {
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            assertThat(participantRepository.findById(guestJoin.getParticipantId())
+                    .orElseThrow().getStatus()).isEqualTo(MeetingParticipant.Status.LEFT);
+
+            guestSession = connectSession(stompClient, wsUrl, guestJoin.getJoinToken());
+            guestSession.subscribe("/topic/room/" + code + "/participants", new StompFrameHandler() {
+                @Override
+                @NonNull
+                public Type getPayloadType(@NonNull StompHeaders headers) {
+                    return JsonNode.class;
+                }
+
+                @Override
+                public void handleFrame(@NonNull StompHeaders headers, Object payload) {
+                    JsonNode node = (JsonNode) payload;
+                    if (node.isArray() && node.size() == 2) {
+                        guestRejoinedBoth.complete(node);
+                    }
+                }
+            });
+            guestSession.send("/app/room/" + code + "/join", "");
+            assertThat(guestRejoinedBoth.get(5, TimeUnit.SECONDS)).hasSize(2);
+            long admitDeadline = System.currentTimeMillis() + 3000;
+            while (System.currentTimeMillis() < admitDeadline) {
+                boolean readmitted = participantRepository.findById(guestJoin.getParticipantId())
+                        .map(p -> p.getStatus() == MeetingParticipant.Status.ADMITTED)
+                        .orElse(false);
+                if (readmitted) {
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            assertThat(participantRepository.findById(guestJoin.getParticipantId())
+                    .orElseThrow().getStatus()).isEqualTo(MeetingParticipant.Status.ADMITTED);
         } finally {
             hostSession.disconnect();
             guestSession.disconnect();

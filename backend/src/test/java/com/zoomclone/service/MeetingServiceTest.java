@@ -4,6 +4,7 @@ import com.zoomclone.dto.CreateMeetingRequest;
 import com.zoomclone.dto.JoinMeetingRequest;
 import com.zoomclone.dto.JoinMeetingResponse;
 import com.zoomclone.dto.MeetingResponse;
+import com.zoomclone.dto.UpdateMeetingRequest;
 import com.zoomclone.entity.Meeting;
 import com.zoomclone.entity.MeetingParticipant;
 import com.zoomclone.entity.User;
@@ -274,5 +275,78 @@ class MeetingServiceTest {
                         .isEqualTo(HttpStatus.CONFLICT));
 
         verify(meetingRepository, never()).delete(any());
+    }
+
+    @Test
+    void createMeeting_autoGeneratesSixDigitPasscodeWhenRequested() {
+        User host = User.builder().id(1L).name("Alice").email("alice@example.com").build();
+        when(userRepository.findById(1L)).thenReturn(Optional.of(host));
+        when(meetingRepository.existsByMeetingCode(anyString())).thenReturn(false);
+        when(meetingRepository.save(any(Meeting.class))).thenAnswer(inv -> {
+            Meeting m = inv.getArgument(0);
+            m.setId(55L);
+            return m;
+        });
+        when(participantRepository.save(any(MeetingParticipant.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateMeetingRequest request = new CreateMeetingRequest();
+        request.setTitle("Auto Passcode Sync");
+        request.setAutoGeneratePasscode(true);
+        request.setDurationMinutes(30);
+
+        MeetingResponse response = meetingService.createMeeting(1L, request);
+
+        assertThat(response.isPasscodeRequired()).isTrue();
+        assertThat(response.getHostPasscode()).matches("\\d{6}");
+
+        ArgumentCaptor<Meeting> captor = ArgumentCaptor.forClass(Meeting.class);
+        verify(meetingRepository).save(captor.capture());
+        assertThat(captor.getValue().getHostPasscode()).isEqualTo(response.getHostPasscode());
+        assertThat(passwordEncoder.matches(response.getHostPasscode(), captor.getValue().getPasscode())).isTrue();
+    }
+
+    @Test
+    void updateMeeting_changesAndRegeneratesPasscodeForHost() {
+        User host = User.builder().id(1L).name("Host").build();
+        Meeting meeting = Meeting.builder()
+                .id(10L)
+                .meetingCode("123-456-7890")
+                .title("Team Standup")
+                .host(host)
+                .status(Meeting.Status.SCHEDULED)
+                .passcode(passwordEncoder.encode("111222"))
+                .hostPasscode("111222")
+                .build();
+        when(meetingRepository.findByMeetingCode("123-456-7890")).thenReturn(Optional.of(meeting));
+        when(meetingRepository.save(any(Meeting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateMeetingRequest customReq = new UpdateMeetingRequest();
+        customReq.setPasscode("custom99");
+        MeetingResponse customRes = meetingService.updateMeeting("123-456-7890", 1L, customReq);
+        assertThat(customRes.isPasscodeRequired()).isTrue();
+        assertThat(customRes.getHostPasscode()).isEqualTo("custom99");
+        assertThat(passwordEncoder.matches("custom99", meeting.getPasscode())).isTrue();
+
+        UpdateMeetingRequest regenReq = new UpdateMeetingRequest();
+        regenReq.setRegeneratePasscode(true);
+        MeetingResponse regenRes = meetingService.updateMeeting("123-456-7890", 1L, regenReq);
+        assertThat(regenRes.isPasscodeRequired()).isTrue();
+        assertThat(regenRes.getHostPasscode()).matches("\\d{6}");
+        assertThat(passwordEncoder.matches(regenRes.getHostPasscode(), meeting.getPasscode())).isTrue();
+    }
+
+    @Test
+    void createMeeting_pastScheduledStart_throwsBadRequest() {
+        CreateMeetingRequest request = new CreateMeetingRequest();
+        request.setTitle("Expired Morning Meeting");
+        request.setScheduledStart(Instant.now().minusSeconds(3600));
+        request.setDurationMinutes(60);
+
+        assertThatThrownBy(() -> meetingService.createMeeting(1L, request))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode())
+                        .isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verify(meetingRepository, never()).save(any());
     }
 }

@@ -298,4 +298,106 @@ class SignalingServiceTest {
                 .extracting(RoomEventResponse::getType)
                 .containsExactly("REACTION", "RAISE_HAND", "MEDIA_STATE");
     }
+
+    @Test
+    void hostAction_admitSendsChatToken_and_denyDeletesWaiting() {
+        JwtUtil realJwtUtil = new JwtUtil("0123456789abcdef0123456789abcdef", 86400000L, 604800000L);
+        SignalingService tokenAwareService = new SignalingService(
+                messagingTemplate,
+                meetingRepository,
+                participantRepository,
+                chatMessageRepository,
+                realJwtUtil,
+                null,
+                "mesh",
+                4);
+
+        StompPrincipal hostPrincipal = new StompPrincipal(100L, 1L, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+        when(participantRepository.findByIdAndMeetingMeetingCode(100L, CODE))
+                .thenReturn(Optional.of(hostParticipant));
+
+        MeetingParticipant waiting1 = MeetingParticipant.builder()
+                .id(301L)
+                .meeting(meeting)
+                .displayName("Waiting One")
+                .role(MeetingParticipant.Role.PARTICIPANT)
+                .status(MeetingParticipant.Status.WAITING)
+                .build();
+        when(participantRepository.findByIdAndMeetingMeetingCode(301L, CODE))
+                .thenReturn(Optional.of(waiting1));
+
+        tokenAwareService.handleHostAction(
+                CODE,
+                hostPrincipal,
+                new HostActionRequest(HostActionRequest.ActionType.ADMIT, 301L, null));
+
+        assertThat(waiting1.getStatus()).isEqualTo(MeetingParticipant.Status.ADMITTED);
+        assertThat(waiting1.getJoinedAt()).isNotNull();
+
+        ArgumentCaptor<RoomEventResponse> chatAdmitCaptor = ArgumentCaptor.forClass(RoomEventResponse.class);
+        verify(messagingTemplate).convertAndSendToUser(eq("301"), eq("/queue/chat"), chatAdmitCaptor.capture());
+        assertThat(chatAdmitCaptor.getValue().getType()).isEqualTo("ADMITTED");
+        assertThat(chatAdmitCaptor.getValue().getJoinToken()).isNotBlank();
+        assertThat(realJwtUtil.parseWebSocketToken(chatAdmitCaptor.getValue().getJoinToken()).waiting()).isFalse();
+
+        MeetingParticipant waiting2 = MeetingParticipant.builder()
+                .id(302L)
+                .meeting(meeting)
+                .displayName("Waiting Two")
+                .role(MeetingParticipant.Role.PARTICIPANT)
+                .status(MeetingParticipant.Status.WAITING)
+                .build();
+        when(participantRepository.findByIdAndMeetingMeetingCode(302L, CODE))
+                .thenReturn(Optional.of(waiting2));
+
+        tokenAwareService.handleHostAction(
+                CODE,
+                hostPrincipal,
+                new HostActionRequest(HostActionRequest.ActionType.DENY, 302L, null));
+
+        verify(participantRepository).delete(waiting2);
+        ArgumentCaptor<RoomEventResponse> chatDenyCaptor = ArgumentCaptor.forClass(RoomEventResponse.class);
+        verify(messagingTemplate).convertAndSendToUser(eq("302"), eq("/queue/chat"), chatDenyCaptor.capture());
+        assertThat(chatDenyCaptor.getValue().getType()).isEqualTo("DENIED");
+    }
+
+    @Test
+    void hostAction_muteEnforcesLockUntilUnmute_andEndMarksMeetingEnded() {
+        when(participantRepository.findByIdAndMeetingMeetingCode(100L, CODE))
+                .thenReturn(Optional.of(hostParticipant));
+        when(participantRepository.findByIdAndMeetingMeetingCode(200L, CODE))
+                .thenReturn(Optional.of(guestParticipant));
+        when(meetingRepository.findByMeetingCode(CODE)).thenReturn(Optional.of(meeting));
+        when(meetingRepository.save(any(Meeting.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(participantRepository.findByMeetingIdAndStatusIn(eq(10L), any()))
+                .thenReturn(List.of(hostParticipant, guestParticipant));
+
+        StompPrincipal hostPrincipal = new StompPrincipal(100L, 1L, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+        StompPrincipal guestPrincipal = new StompPrincipal(200L, null, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+
+        signalingService.joinRoom(CODE, hostPrincipal, "sess-1");
+        signalingService.joinRoom(CODE, guestPrincipal, "sess-2");
+
+        signalingService.handleHostAction(
+                CODE,
+                hostPrincipal,
+                new HostActionRequest(HostActionRequest.ActionType.MUTE, 200L, null));
+
+        assertThatThrownBy(() -> signalingService.updateMediaState(CODE, guestPrincipal, new MediaStateRequest(true, true)))
+                .isInstanceOf(IllegalStateException.class);
+
+        signalingService.handleHostAction(
+                CODE,
+                hostPrincipal,
+                new HostActionRequest(HostActionRequest.ActionType.UNMUTE, 200L, null));
+        signalingService.updateMediaState(CODE, guestPrincipal, new MediaStateRequest(true, true));
+
+        signalingService.handleHostAction(
+                CODE,
+                hostPrincipal,
+                new HostActionRequest(HostActionRequest.ActionType.END, null, null));
+
+        assertThat(meeting.getStatus()).isEqualTo(Meeting.Status.ENDED);
+        assertThat(signalingService.getRoom(CODE)).isEmpty();
+    }
 }

@@ -1,6 +1,8 @@
 # Maven build output
 backend/target/
 target/
+recordings/
+backend/recordings/
 *.class
 *.jar
 *.war
@@ -19,9 +21,15 @@ target/
 # Environment & logs
 .env
 .env.*
+**/.env
+**/.env.*
 *.log
 *.dump
 *.dumpstream
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
 
 # OS files
 .DS_Store

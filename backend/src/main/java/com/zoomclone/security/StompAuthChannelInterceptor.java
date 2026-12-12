@@ -65,12 +65,12 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
 
         if (JwtUtil.TOKEN_TYPE_JOIN.equals(parsed.tokenType())) {
+            String baseMeetingCode = JwtUtil.extractBaseMeetingCode(parsed.meetingCode());
             MeetingParticipant participant = participantRepository
-                    .findByIdAndMeetingMeetingCode(parsed.subjectId(), parsed.meetingCode())
+                    .findByIdAndMeetingMeetingCode(parsed.subjectId(), baseMeetingCode)
                     .orElseThrow(() -> new MessageDeliveryException("Participant not found for join token"));
 
-            if (participant.getStatus() == MeetingParticipant.Status.REMOVED
-                    || participant.getStatus() == MeetingParticipant.Status.LEFT) {
+            if (participant.getStatus() == MeetingParticipant.Status.REMOVED) {
                 throw new MessageDeliveryException("Participant is no longer active in this meeting");
             }
 
@@ -79,7 +79,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                     participant.getId(),
                     userId,
                     JwtUtil.TOKEN_TYPE_JOIN,
-                    parsed.meetingCode()));
+                    parsed.meetingCode(),
+                    parsed.waiting()));
             return;
         }
 
@@ -123,21 +124,26 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             throw new AccessDeniedException("Invalid room destination");
         }
 
+        String baseMeetingCode = JwtUtil.extractBaseMeetingCode(roomCode);
         MeetingParticipant participant;
         if (JwtUtil.TOKEN_TYPE_JOIN.equals(principal.getTokenType())) {
             if (!roomCode.equals(principal.getMeetingCode())) {
                 throw new AccessDeniedException("Join token meetingCode does not match destination");
             }
             participant = participantRepository
-                    .findByIdAndMeetingMeetingCode(principal.getParticipantId(), roomCode)
+                    .findByIdAndMeetingMeetingCode(principal.getParticipantId(), baseMeetingCode)
                     .orElseThrow(() -> new AccessDeniedException("Participant not found in room"));
         } else {
             participant = participantRepository
-                    .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(roomCode, principal.getUserId())
+                    .findFirstByMeetingMeetingCodeAndUserIdOrderByJoinedAtDesc(baseMeetingCode, principal.getUserId())
                     .orElseThrow(() -> new AccessDeniedException("Participant not found in room"));
         }
 
-        if (participant.getStatus() != MeetingParticipant.Status.ADMITTED) {
+        boolean isJoinFrame = destination.equals(ROOM_PREFIX + roomCode + "/join");
+        boolean canSend = !principal.isWaiting()
+                && (participant.getStatus() == MeetingParticipant.Status.ADMITTED
+                        || (isJoinFrame && participant.getStatus() == MeetingParticipant.Status.LEFT));
+        if (!canSend) {
             throw new AccessDeniedException("Only ADMITTED participants may send to a room");
         }
     }

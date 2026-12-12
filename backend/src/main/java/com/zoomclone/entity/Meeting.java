@@ -58,6 +58,9 @@ public class Meeting {
     @Column(length = 255)
     private String passcode;
 
+    @Column(name = "host_passcode", length = 64)
+    private String hostPasscode;
+
     @Column(name = "waiting_room_enabled", nullable = false)
     @Builder.Default
     private boolean waitingRoomEnabled = false;
@@ -78,6 +81,12 @@ public class Meeting {
 
     @Column(name = "ended_at")
     private Instant endedAt;
+
+    @Column(name = "reminder_sent_at")
+    private Instant reminderSentAt;
+
+    @Column(name = "recording_ready_sent_at")
+    private Instant recordingReadySentAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

@@ -67,12 +67,26 @@ public class Room {
             Long participantId,
             Boolean micEnabled,
             Boolean cameraEnabled) {
+        return updateMediaState(participantId, micEnabled, cameraEnabled, null);
+    }
+
+    public synchronized RoomParticipantDto updateMediaState(
+            Long participantId,
+            Boolean micEnabled,
+            Boolean cameraEnabled,
+            Boolean screenSharing) {
         RoomParticipantState state = requireParticipant(participantId);
+        if (Boolean.TRUE.equals(micEnabled) && state.mutedByHost) {
+            throw new IllegalStateException("Microphone is locked muted by host");
+        }
         if (micEnabled != null) {
             state.micEnabled = micEnabled;
         }
         if (cameraEnabled != null) {
             state.cameraEnabled = cameraEnabled;
+        }
+        if (screenSharing != null) {
+            state.screenSharing = screenSharing;
         }
         return state.toDto();
     }
@@ -86,6 +100,14 @@ public class Room {
     public synchronized RoomParticipantDto mute(Long participantId) {
         RoomParticipantState state = requireParticipant(participantId);
         state.micEnabled = false;
+        state.mutedByHost = true;
+        return state.toDto();
+    }
+
+    public synchronized RoomParticipantDto unmute(Long participantId) {
+        RoomParticipantState state = requireParticipant(participantId);
+        state.mutedByHost = false;
+        state.micEnabled = true;
         return state.toDto();
     }
 
@@ -93,7 +115,15 @@ public class Room {
         for (RoomParticipantState state : participants.values()) {
             if (!state.id.equals(actorParticipantId)) {
                 state.micEnabled = false;
+                state.mutedByHost = true;
             }
+        }
+        return getParticipants();
+    }
+
+    public synchronized List<RoomParticipantDto> lowerAllHands() {
+        for (RoomParticipantState state : participants.values()) {
+            state.handRaised = false;
         }
         return getParticipants();
     }
@@ -119,6 +149,8 @@ public class Room {
         private boolean micEnabled;
         private boolean cameraEnabled;
         private boolean handRaised;
+        private boolean mutedByHost;
+        private boolean screenSharing;
 
         private RoomParticipantState(
                 Long id,
@@ -126,13 +158,17 @@ public class Room {
                 MeetingParticipant.Role role,
                 boolean micEnabled,
                 boolean cameraEnabled,
-                boolean handRaised) {
+                boolean handRaised,
+                boolean mutedByHost,
+                boolean screenSharing) {
             this.id = id;
             this.displayName = displayName;
             this.role = role;
             this.micEnabled = micEnabled;
             this.cameraEnabled = cameraEnabled;
             this.handRaised = handRaised;
+            this.mutedByHost = mutedByHost;
+            this.screenSharing = screenSharing;
         }
 
         private static RoomParticipantState from(RoomParticipantDto dto) {
@@ -142,7 +178,9 @@ public class Room {
                     dto.getRole(),
                     dto.isMicEnabled(),
                     dto.isCameraEnabled(),
-                    dto.isHandRaised());
+                    dto.isHandRaised(),
+                    dto.isMutedByHost(),
+                    dto.isScreenSharing());
         }
 
         private RoomParticipantDto toDto() {
@@ -153,6 +191,8 @@ public class Room {
                     .micEnabled(micEnabled)
                     .cameraEnabled(cameraEnabled)
                     .handRaised(handRaised)
+                    .mutedByHost(mutedByHost)
+                    .screenSharing(screenSharing)
                     .build();
         }
     }

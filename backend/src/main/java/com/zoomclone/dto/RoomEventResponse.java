@@ -21,9 +21,20 @@ public class RoomEventResponse {
     private Long targetParticipantId;
     private MeetingParticipant.Role role;
     private String emoji;
+    private String captionText;
+    private Boolean captionFinal;
     private Boolean handRaised;
     private Boolean micEnabled;
     private Boolean cameraEnabled;
+    private Boolean mutedByHost;
+    private Boolean screenSharing;
     private Boolean locked;
+    private Boolean waitingRoomEnabled;
+    private Boolean passcodeRequired;
+    private String mediaMode;
+    private String joinToken;
+    private String livekitToken;
+    private String livekitUrl;
+    private Object payload;
     private Instant timestamp;
 }

@@ -67,7 +67,7 @@ public class MeetingParticipant {
     @Builder.Default
     private Status status = Status.ADMITTED;
 
-    @Column(name = "joined_at", nullable = false, updatable = false)
+    @Column(name = "joined_at", nullable = false)
     private Instant joinedAt;
 
     @Column(name = "left_at")

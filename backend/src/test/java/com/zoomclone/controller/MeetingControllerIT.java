@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zoomclone.dto.CreateMeetingRequest;
 import com.zoomclone.dto.JoinMeetingRequest;
+import com.zoomclone.dto.LoginRequest;
 import com.zoomclone.dto.RegisterRequest;
 import com.zoomclone.dto.UpdateMeetingRequest;
+import com.zoomclone.security.RateLimitFilter;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -40,16 +43,32 @@ class MeetingControllerIT {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private RateLimitFilter rateLimitFilter;
+
+    @BeforeEach
+    void resetRateLimits() {
+        if (rateLimitFilter != null) {
+            rateLimitFilter.clearBuckets();
+        }
+    }
+
     private String registerAndGetToken(String name) throws Exception {
         String email = "user-" + UUID.randomUUID() + "@example.com";
         RegisterRequest registerRequest = new RegisterRequest(name, email, "password123");
-        MvcResult result = mockMvc.perform(post("/api/auth/register")
+        mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(registerRequest)))
-                .andExpect(status().isCreated())
+                .andExpect(status().isCreated());
+
+        LoginRequest loginRequest = new LoginRequest(email, "password123");
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginRequest)))
+                .andExpect(status().isOk())
                 .andReturn();
         JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
-        return json.get("token").asText();
+        return json.get("accessToken").asText();
     }
 
     @Test
@@ -220,5 +239,97 @@ class MeetingControllerIT {
 
         mockMvc.perform(get("/api/meetings/" + meetingCode))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void create_autoGeneratesPasscode_and_hostCanChangeOrRegenerate() throws Exception {
+        String hostToken = registerAndGetToken("Host Passcode");
+
+        CreateMeetingRequest createRequest = new CreateMeetingRequest();
+        createRequest.setTitle("Auto Passcode Call");
+        createRequest.setDurationMinutes(45);
+        createRequest.setAutoGeneratePasscode(true);
+
+        MvcResult createResult = mockMvc.perform(post("/api/meetings")
+                        .header("Authorization", "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createRequest)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.passcodeRequired").value(true))
+                .andExpect(jsonPath("$.hostPasscode", matchesPattern("\\d{6}")))
+                .andExpect(jsonPath("$", not(hasKey("passcode"))))
+                .andReturn();
+
+        JsonNode createdJson = objectMapper.readTree(createResult.getResponse().getContentAsString());
+        String meetingCode = createdJson.get("meetingCode").asText();
+        String initialPasscode = createdJson.get("hostPasscode").asText();
+
+        // Public lookup must not expose hostPasscode
+        mockMvc.perform(get("/api/meetings/" + meetingCode))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.passcodeRequired").value(true))
+                .andExpect(jsonPath("$", not(hasKey("hostPasscode"))));
+
+        // Authenticated host can enter their own meeting directly and receives hostPasscode
+        mockMvc.perform(post("/api/meetings/" + meetingCode + "/join")
+                        .header("Authorization", "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("HOST"))
+                .andExpect(jsonPath("$.hostPasscode").value(initialPasscode));
+
+        // Guest with initial passcode succeeds
+        mockMvc.perform(post("/api/meetings/" + meetingCode + "/join")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new JoinMeetingRequest("Guest One", initialPasscode))))
+                .andExpect(status().isOk());
+
+        // Host changes passcode to custom value
+        mockMvc.perform(patch("/api/meetings/" + meetingCode)
+                        .header("Authorization", "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"passcode\":\"zoom2026\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.passcodeRequired").value(true))
+                .andExpect(jsonPath("$.hostPasscode").value("zoom2026"));
+
+        // Old passcode rejected, new passcode accepted for guests
+        mockMvc.perform(post("/api/meetings/" + meetingCode + "/join")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new JoinMeetingRequest("Guest Two", initialPasscode))))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/meetings/" + meetingCode + "/join")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new JoinMeetingRequest("Guest Two", "zoom2026"))))
+                .andExpect(status().isOk());
+
+        // Host can regenerate a new 6-digit passcode
+        mockMvc.perform(patch("/api/meetings/" + meetingCode)
+                        .header("Authorization", "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"regeneratePasscode\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.passcodeRequired").value(true))
+                .andExpect(jsonPath("$.hostPasscode", matchesPattern("\\d{6}")));
+    }
+
+    @Test
+    void create_pastScheduledStart_isRejectedWithBadRequest() throws Exception {
+        String hostToken = registerAndGetToken("Past Check Host");
+
+        CreateMeetingRequest pastRequest = new CreateMeetingRequest(
+                "Morning Recap in Past",
+                null,
+                false,
+                java.time.Instant.now().minusSeconds(7200),
+                60);
+
+        mockMvc.perform(post("/api/meetings")
+                        .header("Authorization", "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(pastRequest)))
+                .andExpect(status().isBadRequest());
     }
 }

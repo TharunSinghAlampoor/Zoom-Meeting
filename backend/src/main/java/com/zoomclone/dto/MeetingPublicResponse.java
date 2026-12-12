@@ -16,6 +16,7 @@ public class MeetingPublicResponse {
 
     private String meetingCode;
     private String title;
+    private Long hostId;
     private String hostName;
     private Meeting.Status status;
     private Instant scheduledStart;
@@ -28,6 +29,7 @@ public class MeetingPublicResponse {
         return MeetingPublicResponse.builder()
                 .meetingCode(meeting.getMeetingCode())
                 .title(meeting.getTitle())
+                .hostId(meeting.getHost() != null ? meeting.getHost().getId() : null)
                 .hostName(meeting.getHost().getName())
                 .status(meeting.getStatus())
                 .scheduledStart(meeting.getScheduledAt())

@@ -31,4 +31,19 @@ public class CreateMeetingRequest {
     @Min(value = 1, message = "Duration must be at least 1 minute")
     @Max(value = 1440, message = "Duration must be at most 1440 minutes")
     private Integer durationMinutes;
+
+    private Boolean autoGeneratePasscode;
+
+    public CreateMeetingRequest(
+            String title,
+            String passcode,
+            Boolean waitingRoomEnabled,
+            Instant scheduledStart,
+            Integer durationMinutes) {
+        this.title = title;
+        this.passcode = passcode;
+        this.waitingRoomEnabled = waitingRoomEnabled;
+        this.scheduledStart = scheduledStart;
+        this.durationMinutes = durationMinutes;
+    }
 }
