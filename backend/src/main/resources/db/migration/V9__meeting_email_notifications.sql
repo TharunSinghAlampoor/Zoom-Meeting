@@ -1,5 +1,7 @@
 ALTER TABLE meetings
-    ADD COLUMN reminder_sent_at TIMESTAMP NULL AFTER ended_at,
+    ADD COLUMN reminder_sent_at TIMESTAMP NULL AFTER ended_at;
+
+ALTER TABLE meetings
     ADD COLUMN recording_ready_sent_at TIMESTAMP NULL AFTER reminder_sent_at;
 
 CREATE TABLE IF NOT EXISTS meeting_invites (

@@ -1,3 +1,5 @@
 ALTER TABLE users
-    MODIFY COLUMN avatar_url MEDIUMTEXT NULL,
+    MODIFY COLUMN avatar_url MEDIUMTEXT NULL;
+
+ALTER TABLE users
     ADD COLUMN preferences_json MEDIUMTEXT NULL;

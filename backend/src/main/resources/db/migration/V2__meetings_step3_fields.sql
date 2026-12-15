@@ -1,14 +1,30 @@
 ALTER TABLE meetings
-    MODIFY COLUMN passcode VARCHAR(255) NULL,
-    ADD COLUMN locked BOOLEAN NOT NULL DEFAULT FALSE AFTER waiting_room_enabled,
+    MODIFY COLUMN passcode VARCHAR(255) NULL;
+
+ALTER TABLE meetings
+    ADD COLUMN locked BOOLEAN NOT NULL DEFAULT FALSE AFTER waiting_room_enabled;
+
+ALTER TABLE meetings
     ADD COLUMN duration_minutes INT NOT NULL DEFAULT 60 AFTER scheduled_at;
 
+-- Replace ENUM via temporary column so MySQL 8 and TiDB both execute cleanly without mid-list ENUM MODIFY errors.
 ALTER TABLE meeting_participants
-    MODIFY COLUMN status ENUM('WAITING', 'JOINED', 'ADMITTED', 'LEFT', 'REMOVED') NOT NULL DEFAULT 'ADMITTED';
+    ADD COLUMN status_new ENUM('WAITING', 'ADMITTED', 'LEFT', 'REMOVED') NOT NULL DEFAULT 'ADMITTED' AFTER status;
 
 UPDATE meeting_participants
-SET status = 'ADMITTED'
-WHERE status = 'JOINED';
+SET status_new = CASE status
+    WHEN 'WAITING' THEN 'WAITING'
+    WHEN 'LEFT' THEN 'LEFT'
+    WHEN 'REMOVED' THEN 'REMOVED'
+    ELSE 'ADMITTED'
+END;
+
+DROP INDEX idx_mp_meeting_status ON meeting_participants;
 
 ALTER TABLE meeting_participants
-    MODIFY COLUMN status ENUM('WAITING', 'ADMITTED', 'LEFT', 'REMOVED') NOT NULL DEFAULT 'ADMITTED';
+    DROP COLUMN status;
+
+ALTER TABLE meeting_participants
+    RENAME COLUMN status_new TO status;
+
+CREATE INDEX idx_mp_meeting_status ON meeting_participants (meeting_id, status);

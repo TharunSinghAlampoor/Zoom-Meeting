@@ -1,12 +1,22 @@
 ALTER TABLE chat_messages
-    ADD COLUMN sender_participant_id BIGINT NULL AFTER sender_id,
+    ADD COLUMN sender_participant_id BIGINT NULL AFTER sender_id;
+
+ALTER TABLE chat_messages
     ADD COLUMN recipient_participant_id BIGINT NULL AFTER sender_participant_id;
 
 ALTER TABLE recordings
-    ADD COLUMN title VARCHAR(255) NULL AFTER recorded_by,
-    ADD COLUMN egress_id VARCHAR(128) NULL AFTER file_url,
-    ADD COLUMN storage_key VARCHAR(512) NULL AFTER egress_id,
-    ADD COLUMN mime_type VARCHAR(100) NULL AFTER file_size_bytes,
+    ADD COLUMN title VARCHAR(255) NULL AFTER recorded_by;
+
+ALTER TABLE recordings
+    ADD COLUMN egress_id VARCHAR(128) NULL AFTER file_url;
+
+ALTER TABLE recordings
+    ADD COLUMN storage_key VARCHAR(512) NULL AFTER egress_id;
+
+ALTER TABLE recordings
+    ADD COLUMN mime_type VARCHAR(100) NULL AFTER file_size_bytes;
+
+ALTER TABLE recordings
     ADD COLUMN mode VARCHAR(24) NOT NULL DEFAULT 'LOCAL' AFTER status;
 
 CREATE TABLE breakout_rooms (

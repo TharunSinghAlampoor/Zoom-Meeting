@@ -1,5 +1,7 @@
 ALTER TABLE users
-    MODIFY COLUMN password_hash VARCHAR(255) NULL,
+    MODIFY COLUMN password_hash VARCHAR(255) NULL;
+
+ALTER TABLE users
     ADD COLUMN auth_provider VARCHAR(32) NOT NULL DEFAULT 'LOCAL';
 
 CREATE TABLE oauth_accounts (
