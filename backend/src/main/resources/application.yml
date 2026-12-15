@@ -61,8 +61,8 @@ app:
     mode: ${APP_MEDIA_MODE:${MEDIA_MODE:auto}}
     sfu-threshold: ${MEDIA_SFU_THRESHOLD:4}
   mail:
-    from-address: ${MAIL_FROM:no-reply@zoomclone.local}
-    from-name: ${MAIL_FROM_NAME:Sabha Meetings}
+    from-address: ${EMAIL_FROM_ADDRESS:${MAIL_FROM:no-reply@zoomclone.local}}
+    from-name: ${EMAIL_FROM_NAME:${MAIL_FROM_NAME:Sabha Meetings}}
   cloudinary:
     cloud-name: ${CLOUDINARY_CLOUD_NAME:}
     api-key: ${CLOUDINARY_API_KEY:}
@@ -92,6 +92,7 @@ app:
     base-url: ${EMAIL_BASE_URL:}
     frontend-base-url: ${FRONTEND_URL:http://localhost:3000}
     reminder-rate-ms: ${EMAIL_REMINDER_RATE_MS:300000}
+    require-live-delivery: ${REQUIRE_LIVE_EMAIL_DELIVERY:false}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     auth-requests-per-minute: ${RATE_LIMIT_AUTH_PER_MIN:10}

@@ -33,12 +33,14 @@ public class IntegrationStatusController {
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> getIntegrationStatus() {
         boolean emailSmtpConfigured = emailService != null && emailService.isSmtpConfigured();
+        boolean emailConfigured = emailService != null && emailService.isLiveDeliveryEnabled();
         boolean cloudinaryConfigured = cloudinaryService != null && cloudinaryService.isConfigured();
         boolean livekitConfigured = liveKitService != null && liveKitService.isConfigured();
         String effectiveMediaMode = resolveEffectiveMediaMode(livekitConfigured);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("emailSmtpConfigured", emailSmtpConfigured);
+        body.put("emailConfigured", emailConfigured);
         body.put("cloudinaryConfigured", cloudinaryConfigured);
         body.put("livekitConfigured", livekitConfigured);
         body.put("mediaMode", effectiveMediaMode);

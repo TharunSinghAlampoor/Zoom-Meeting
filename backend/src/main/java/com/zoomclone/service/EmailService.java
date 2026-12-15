@@ -70,6 +70,7 @@ public class EmailService {
     private final String fromAddress;
     private final String fromName;
     private final String frontendBaseUrl;
+    private final boolean requireLiveDelivery;
     private final JavaMailSender javaMailSender;
     private final TransactionalEmailsApi transactionalEmailsApi;
     private final MeetingInviteRepository meetingInviteRepository;
@@ -92,7 +93,8 @@ public class EmailService {
                 "",
                 fromAddress,
                 fromName,
-                frontendBaseUrl);
+                frontendBaseUrl,
+                false);
     }
 
     public EmailService(
@@ -112,10 +114,11 @@ public class EmailService {
                 smtpPassword,
                 fromAddress,
                 fromName,
-                frontendBaseUrl);
+                frontendBaseUrl,
+                false);
     }
 
-    private EmailService(
+    public EmailService(
             MeetingInviteRepository meetingInviteRepository,
             TransactionalEmailsApi transactionalEmailsApi,
             JavaMailSender javaMailSender,
@@ -125,7 +128,8 @@ public class EmailService {
             String smtpPassword,
             String fromAddress,
             String fromName,
-            String frontendBaseUrl) {
+            String frontendBaseUrl,
+            boolean requireLiveDelivery) {
         this.javaMailSender = javaMailSender;
         this.transactionalEmailsApi = transactionalEmailsApi;
         this.meetingInviteRepository = meetingInviteRepository;
@@ -136,6 +140,7 @@ public class EmailService {
         this.fromAddress = isNonBlank(fromAddress) ? fromAddress.trim() : "no-reply@zoomclone.local";
         this.fromName = isNonBlank(fromName) ? fromName.trim() : "Sabha Meetings";
         this.frontendBaseUrl = normalizeBaseUrl(frontendBaseUrl);
+        this.requireLiveDelivery = requireLiveDelivery;
     }
 
     @Autowired
@@ -149,7 +154,8 @@ public class EmailService {
             @Value("${app.mail.from-address:${app.email.from-address:no-reply@zoomclone.local}}") String fromAddress,
             @Value("${app.mail.from-name:${app.email.from-name:Sabha Meetings}}") String fromName,
             @Value("${app.email.frontend-base-url:http://localhost:3000}") String frontendBaseUrl,
-            @Value("${app.email.base-url:}") String brevoBaseUrl) {
+            @Value("${app.email.base-url:}") String brevoBaseUrl,
+            @Value("${app.email.require-live-delivery:false}") boolean requireLiveDelivery) {
         this(
                 meetingInviteRepository,
                 buildDefaultApi(provider, apiKey, brevoBaseUrl),
@@ -160,7 +166,8 @@ public class EmailService {
                 smtpPassword,
                 fromAddress,
                 fromName,
-                frontendBaseUrl);
+                frontendBaseUrl,
+                requireLiveDelivery);
     }
 
     public boolean isSmtpConfigured() {
@@ -172,14 +179,9 @@ public class EmailService {
                 || ("brevo".equalsIgnoreCase(provider) && isNonBlank(apiKey) && transactionalEmailsApi != null);
     }
 
-    public void sendRegistrationOtp(String toEmail, String code) {
+    public boolean sendRegistrationOtp(String toEmail, String code) {
         if (!isValidEmail(toEmail) || !isNonBlank(code)) {
-            return;
-        }
-        if (!isSmtpConfigured()) {
-            log.warn("[EmailService:SMTP_UNCONFIGURED] Registration OTP for {} -> {} (local console fallback)",
-                    toEmail, code);
-            return;
+            return false;
         }
         String subject = "Verify your email address | Sabha Meetings";
         String bodyHtml = """
@@ -209,17 +211,12 @@ public class EmailService {
                 "This one-time verification code expires in 10 minutes.");
         String text = "Welcome to Sabha Meetings.\nYour email verification code is: " + code
                 + "\nThis code expires in 10 minutes.";
-        sendViaSmtp(toEmail.trim(), subject, html, text, null, null);
+        return dispatchOtpEmail("Registration", toEmail.trim(), code, subject, html, text);
     }
 
     public boolean sendPasswordResetOtp(String toEmail, String code) {
         if (!isValidEmail(toEmail) || !isNonBlank(code)) {
             return false;
-        }
-        if (!isSmtpConfigured()) {
-            log.warn("[EmailService:SMTP_UNCONFIGURED] Password reset OTP for {} -> {} (local console fallback)",
-                    toEmail, code);
-            return true;
         }
         String loginUrl = frontendBaseUrl + "/login";
         String subject = "Password reset | Sabha account verification code";
@@ -273,7 +270,27 @@ public class EmailService {
                         + "If you did not request a password reset, your current password remains unchanged.",
                 code,
                 loginUrl);
-        DeliveryOutcome outcome = sendViaSmtp(toEmail.trim(), subject, html, text, null, null);
+        return dispatchOtpEmail("Password reset", toEmail.trim(), code, subject, html, text);
+    }
+
+    private boolean dispatchOtpEmail(
+            String kind,
+            String toEmail,
+            String code,
+            String subject,
+            String html,
+            String text) {
+        if (!isLiveDeliveryEnabled()) {
+            if (requireLiveDelivery) {
+                log.error("[EmailService:EMAIL_UNCONFIGURED] Cannot deliver {} OTP to {} in production. Configure EMAIL_API_KEY and EMAIL_FROM_ADDRESS.",
+                        kind, toEmail);
+                return false;
+            }
+            log.warn("[EmailService:SMTP_UNCONFIGURED] {} OTP for {} -> {} (local console fallback)",
+                    kind, toEmail, code);
+            return true;
+        }
+        DeliveryOutcome outcome = dispatchEmail(toEmail, subject, html, text, null);
         return "SENT".equals(outcome.status());
     }
 

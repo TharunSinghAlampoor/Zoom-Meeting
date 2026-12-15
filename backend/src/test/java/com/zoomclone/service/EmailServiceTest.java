@@ -297,4 +297,39 @@ class EmailServiceTest {
                 "http://localhost:3000");
         assertFalse(failingSmtp.sendPasswordResetOtp("newuser@example.com", "445566"));
     }
+
+    @Test
+    void brevoApi_dispatchesRegistrationAndResetOtpsWithoutSmtpAndFailsStrictWhenUnconfigured() throws Exception {
+        when(transactionalEmailsApi.sendTransacEmail(any(SendSmtpEmail.class)))
+                .thenReturn(new CreateSmtpEmail().messageId("<otp-reg@brevo>"))
+                .thenReturn(new CreateSmtpEmail().messageId("<otp-reset@brevo>"))
+                .thenThrow(new ApiException(401, "Unauthorized", null, "{\"message\":\"Invalid API key\"}"));
+
+        assertTrue(liveEmailService.isLiveDeliveryEnabled());
+        assertFalse(liveEmailService.isSmtpConfigured());
+        assertTrue(liveEmailService.sendRegistrationOtp("newuser@example.com", "135790"));
+        assertTrue(liveEmailService.sendPasswordResetOtp("newuser@example.com", "246801"));
+        assertFalse(liveEmailService.sendPasswordResetOtp("newuser@example.com", "999999"));
+
+        ArgumentCaptor<SendSmtpEmail> captor = ArgumentCaptor.forClass(SendSmtpEmail.class);
+        verify(transactionalEmailsApi, times(3)).sendTransacEmail(captor.capture());
+        assertTrue(captor.getAllValues().get(0).getHtmlContent().contains("135790"));
+        assertTrue(captor.getAllValues().get(1).getHtmlContent().contains("246801"));
+
+        EmailService strictProdUnconfigured = new EmailService(
+                meetingInviteRepository,
+                null,
+                null,
+                "brevo",
+                "",
+                "",
+                "",
+                "invites@zoomclone.dev",
+                "Sabha Meetings",
+                "https://sabha-meetings.vercel.app",
+                true);
+        assertFalse(strictProdUnconfigured.isLiveDeliveryEnabled());
+        assertFalse(strictProdUnconfigured.sendRegistrationOtp("newuser@example.com", "135790"));
+        assertFalse(strictProdUnconfigured.sendPasswordResetOtp("newuser@example.com", "246801"));
+    }
 }

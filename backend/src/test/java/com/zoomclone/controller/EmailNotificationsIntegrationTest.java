@@ -145,6 +145,9 @@ class EmailNotificationsIntegrationTest {
 
         String hostToken = registerAndLogin("Mail Host", hostEmail);
         String guestToken = registerAndLogin("Mail Admitted", guestEmail);
+        assertEquals(2, capturedEmails.size());
+        assertTrue(capturedEmails.stream().allMatch(e -> e.body().get("subject").asText().contains("Verify your email")));
+        capturedEmails.clear();
 
         // 1. Create a meeting starting in 15 minutes
         ResponseEntity<MeetingResponse> createResp = restTemplate.exchange(

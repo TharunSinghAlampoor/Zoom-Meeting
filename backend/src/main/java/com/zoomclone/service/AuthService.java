@@ -105,11 +105,10 @@ public class AuthService {
 
         User savedUser = userRepository.save(user);
         if (emailService != null) {
-            try {
-                emailService.sendRegistrationOtp(savedUser.getEmail(), otpCode);
-            } catch (Exception ex) {
-                log.warn("Failed dispatching registration OTP for {}: {}", savedUser.getEmail(), ex.getMessage());
-            }
+            dispatchOtpOrThrow(
+                    "registration OTP",
+                    savedUser.getEmail(),
+                    () -> emailService.sendRegistrationOtp(savedUser.getEmail(), otpCode));
         }
         return toUserResponse(savedUser);
     }
@@ -137,7 +136,10 @@ public class AuthService {
                 user.setOtpExpiresAt(Instant.now().plus(OTP_TTL_MINUTES, ChronoUnit.MINUTES));
                 userRepository.save(user);
                 if (emailService != null) {
-                    emailService.sendRegistrationOtp(user.getEmail(), otpCode);
+                    dispatchOtpOrThrow(
+                            "registration OTP",
+                            user.getEmail(),
+                            () -> emailService.sendRegistrationOtp(user.getEmail(), otpCode));
                 }
             }
         });
@@ -157,20 +159,28 @@ public class AuthService {
         user.setOtpExpiresAt(Instant.now().plus(OTP_TTL_MINUTES, ChronoUnit.MINUTES));
         userRepository.save(user);
         if (emailService != null) {
-            boolean sent;
-            try {
-                sent = emailService.sendPasswordResetOtp(user.getEmail(), otpCode);
-            } catch (Exception ex) {
-                log.warn("Failed dispatching password reset OTP for {}: {}", user.getEmail(), ex.getMessage());
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_GATEWAY,
-                        "Unable to send OTP email right now. Check SMTP configuration in .env.");
-            }
-            if (!sent) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_GATEWAY,
-                        "Failed to send OTP email via Brevo SMTP (authentication failed). Update SPRING_MAIL_USERNAME in .env with your Brevo SMTP Login.");
-            }
+            dispatchOtpOrThrow(
+                    "password reset OTP",
+                    user.getEmail(),
+                    () -> emailService.sendPasswordResetOtp(user.getEmail(), otpCode));
+        }
+    }
+
+    private void dispatchOtpOrThrow(String label, String email, java.util.function.BooleanSupplier sender) {
+        boolean sent;
+        try {
+            sent = sender.getAsBoolean();
+        } catch (Exception ex) {
+            log.warn("Failed dispatching {} for {}: {}", label, email, ex.getMessage());
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Unable to send OTP email right now. Verify EMAIL_API_KEY and EMAIL_FROM_ADDRESS.");
+        }
+        if (!sent) {
+            String message = emailService.isLiveDeliveryEnabled()
+                    ? "Failed to send OTP email. Verify EMAIL_API_KEY (Brevo API key) and a verified EMAIL_FROM_ADDRESS."
+                    : "OTP email delivery is not configured on this server. Set EMAIL_API_KEY and EMAIL_FROM_ADDRESS.";
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, message);
         }
     }
 
