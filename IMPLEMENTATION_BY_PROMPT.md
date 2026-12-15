@@ -1,8 +1,8 @@
 # Sabha Meetings (Zoom Clone) — Complete Plain-English & Diagram Guide
 
-**Stack:** Java `21`, Spring Boot `3.3.5`, MySQL `8.0`, Flyway (`V1`–`V15`), JWT (`jjwt` `0.12.6`), Bucket4j (`bucket4j-spring-boot-starter:0.12.8`), LiveKit (`io.livekit:livekit-server:0.17.1` & `livekit-client:^2.26.3`), Cloudinary (`cloudinary-http45:1.39.0`), AWS S3 SDK (`2.29.51` for Cloudflare R2), Spring Mail + Brevo SMTP (`smtp-relay.brevo.com:587`), Maven, BCrypt, Spring Security (`STATELESS`), WebSocket (STOMP + SockJS), Springdoc OpenAPI (`2.6.0`), React `18.3.1`, Vite `6.0.3`, React Router DOM `6.28.0`, Axios `1.7.9`, `@mediapipe/tasks-vision` `^1.3.0`, `three` `^0.187.0`, `video.js` `^8.24.2`, Tailwind CSS `3.4.17`.
+**Stack:** Java `21`, Spring Boot `3.3.5`, MySQL `8.0` / TiDB Cloud Serverless, Flyway (`V1`–`V16`), JWT (`jjwt` `0.12.6`), Bucket4j (`bucket4j-spring-boot-starter:0.12.8`), LiveKit (`io.livekit:livekit-server:0.17.1` & `livekit-client:^2.26.3`), Cloudinary (`cloudinary-http45:1.39.0`), AWS S3 SDK (`2.29.51` for Cloudflare R2), Spring Mail + Brevo SMTP (`smtp-relay.brevo.com:587`), Maven, BCrypt, Spring Security (`STATELESS` + HSTS + `application-prod.yml`), WebSocket (STOMP + SockJS), Springdoc OpenAPI (`2.6.0`, disabled in `prod`), React `18.3.1`, Vite `6.0.3`, React Router DOM `6.28.0`, Axios `1.7.9`, `@mediapipe/tasks-vision` `^1.3.0`, `three` `^0.187.0`, `video.js` `^8.24.2`, Tailwind CSS `3.4.17`, GitHub Actions CI/CD, Render, Vercel & Cloudflare Pages.
 
-**Codebase Footprint:** `134` main Java files, `31` backend test Java files, `15` Flyway migrations (`V1`–`V15`, `20` MySQL tables), `103` frontend files under `frontend/src/`, and `15` active images under `frontend/public/images/`.
+**Codebase Footprint:** `135` main Java files (`17` controllers), `31` backend test Java files (`115` tests), `16` Flyway migrations (`V1`–`V16`, `20` MySQL tables), `109` frontend files under `frontend/src/`, and `15` active images under `frontend/public/images/`.
 
 ---
 
@@ -15,7 +15,7 @@ The app keeps everyday user actions separate from live video and audio streams s
 1. **Clean 3-Layer Java Backend:**
    - **Controllers** receive web and WebSocket requests, check input rules, verify the caller (`SecurityUtils`, `MeetingAccessHelper`, `StompPrincipal`), and call the right service.
    - **Services** enforce all business rules inside database transactions (`@Transactional`) while keeping database sessions closed during JSON formatting (`open-in-view: false`).
-   - **Repositories** (`20` JPA interfaces over `20` MySQL tables) run SQL queries validated against Flyway migrations `V1`–`V15` on startup (`ddl-auto: validate`).
+   - **Repositories** (`20` JPA interfaces over `20` MySQL tables) run SQL queries validated against Flyway migrations `V1`–`V16` on startup (`ddl-auto: validate`).
 2. **Three Separate Token Types (`JwtUtil`):**
    - **Access token (`24h`):** Used for dashboard, calendar, chat channels, recordings, scheduler, hub, settings, and admin routes.
    - **Refresh token (`7d`):** Saved only as a one-way SHA-256 hash inside `refresh_tokens`.
@@ -58,7 +58,7 @@ flowchart TB
 
     subgraph DataTier ["5. Service Layer & MySQL"]
         Services["Spring Boot Transactional Services"]
-        MySQL[("MySQL 8.0 with 20 Tables (Flyway V1 to V15)")]
+        MySQL[("MySQL 8.0 with 20 Tables (Flyway V1 to V16)")]
     end
 
     Router --> Context --> Hooks
@@ -97,7 +97,7 @@ flowchart TB
 4. **Stateless Token Security (`JwtUtil`, `JwtAuthFilter`):** Every API request carries a signed `Bearer` JWT (`access` for account routes, `refresh` saved as SHA-256 hash in `refresh_tokens`, or `join` for active call tabs).
 5. **Safe Login Errors:** Both wrong passwords and unknown emails return the same generic `401 Invalid email or password` message so attackers cannot guess which emails are registered.
 
-### Database Evolution (`V1` to `V15`)
+### Database Evolution (`V1` to `V16`)
 
 ```mermaid
 flowchart LR
@@ -115,6 +115,7 @@ flowchart LR
     V12 --> V13["V13: MEDIUMTEXT avatar & preferences_json"]
     V13 --> V14["V14: Cloudinary public_id & user OTP columns"]
     V14 --> V15["V15: oauth_accounts table & nullable password_hash"]
+    V15 --> V16["V16: recording subtitle_vtt column"]
 ```
 
 ### Core Schema Relationships
@@ -401,12 +402,28 @@ sequenceDiagram
 
 ---
 
+## Prompt 22 & Security Hardening — SideRays Intro, Auth Refresh, Recording Playback, Emoji Reactions & Production CI/CD
+
+### What Was Added & Fixed (Plain English)
+1. **`SideRays` Intro & Login UI Redesign ([SideRays.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/backgrounds/SideRays.jsx), [SabhaIntroPage.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/pages/SabhaIntroPage.jsx), [LoginPage.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/pages/LoginPage.jsx)):**
+   - Added a WebGL2 `SideRays` top-right beam background shader that reaches center screen, splashes animated bubbles, and forms the Sabha logo without an artificial center glow circle.
+   - Refreshed the Login / Auth palette, input focus/error states, tactile button feedback, and `prefers-reduced-motion` support across [GlassCard.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/ui/GlassCard.jsx) and [animated-auth.css](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/styles/animated-auth.css).
+2. **Secure Recording Playback & Subtitles (`V16`, [RecordingController.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/controller/RecordingController.java), [VideoPlayer.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/VideoPlayer.jsx)):**
+   - Added `subtitle_vtt` persistence (`V16`), scoped `media` JWT tokens (`JwtUtil.TOKEN_TYPE_MEDIA`, 1h TTL) for streaming/downloading recordings securely, and improved player error handling and byte-range playback.
+3. **In-Meeting Emoji Reactions Fix ([MeetingPage.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/pages/MeetingPage.jsx), [BottomToolbar.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/BottomToolbar.jsx), [VideoTile.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/VideoTile.jsx), [SignalingService.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/service/SignalingService.java)):**
+   - Fixed invisible reactions under `prefers-reduced-motion: reduce`, added explicit `z-20` overlay stacking and compact-tile clamping (`bottom-6 h-14`), wired reactions to screen-share stage tiles and mobile speaker pills ([VideoGrid.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/components/meeting/VideoGrid.jsx)), closed `MeetingSettingsModal` upon selecting a quick reaction, added immediate optimistic local bubbles with STOMP echo correlation, and added admitted-participant DB fallback in `SignalingService.sendReaction` (covered in `SignalingServiceTest` & `WebSocketIntegrationTest`).
+4. **Java 21 Production CI/CD & Multi-Layer Security ([backend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/backend-ci-cd.yml), [frontend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/frontend-ci-cd.yml), [render.yaml](file:///d:/Zoom%20Clone/Zoom-Clone/render.yaml)):**
+   - **Workflows:** Least-privilege `permissions: contents: read`, `concurrency` cancellation on non-`main` refs, `persist-credentials: false`, tracked `.env` leak checks, Java 21 + MySQL `8.0` (`127.0.0.1:3306`) `mvn -B clean test`, non-root Docker verification (`appuser:appgroup` in [Dockerfile](file:///d:/Zoom%20Clone/Zoom-Clone/backend/Dockerfile) + [`.dockerignore`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/.dockerignore)), `npm audit --omit=dev --audit-level=critical`, Vite production build, and `main`-only `RENDER_DEPLOY_HOOK_URL` trigger.
+   - **Production App & Edge Security:** Created [application-prod.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application-prod.yml) (requires `JWT_SECRET` with no fallback, disables Swagger UI, Actuator health details, and error stack traces in `prod`), enforced HSTS & explicit CORS headers in [SecurityConfig.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/SecurityConfig.java), hardened [RateLimitFilter.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/RateLimitFilter.java) against spoofed `X-Forwarded-For` headers and unbounded map growth, and configured SPA rewrites + security headers for Vercel ([vercel.json](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/vercel.json)) and Cloudflare Pages ([`_redirects`](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/public/_redirects), [`_headers`](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/public/_headers)).
+
+---
+
 ## Verification & Test Ledger
 
 | Verification Check | Observed Status & Scope | Details |
 | --- | --- | --- |
-| **Backend Maven Suite (`mvn clean package -B`)** | **111 / 111 Passed (Dec 11, 2026)** | Ran after Flyway `V15` and OAuth changes: `Tests run: 111, Failures: 0, Errors: 0, Skipped: 0`, including `OAuthServiceTest` (`4`), `OAuthControllerIntegrationTest`, `EmailServiceTest`, `CloudinaryServiceTest`, `LiveKitServiceTest`, and `IntegrationStatusControllerTest`; built `zoom-clone-backend-0.0.1-SNAPSHOT.jar`. |
-| **Frontend Production Build (`npm run build`)** | **Passed (Dec 11, 2026)** | Ran after the latest recording-in-progress and responsive updates: `2523` Vite modules transformed in `9.30s`, exit code `0`. |
-| **Live Runtime Services Check** | **Healthy (Dec 11, 2026)** | Spring Boot (`:8080/actuator/health`) reported `UP` for `db` (`MySQL`), `livekit` (`wss://sabha-meetings-lociblub.livekit.cloud`, `mode=auto`), `diskSpace`, and `ping`; `GET /api/auth/oauth/providers` returned status and callback URLs for `google`, `facebook`, `x`, and `microsoft`. |
-| **Codebase Inventory** | **Observed on Disk** | `134` main `.java` files, `31` test `.java` files, `15` Flyway migrations (`V1`–`V15`), `20` JPA repositories/tables, `103` files under `frontend/src/`, and `15` active images under `frontend/public/images/`. |
+| **Backend Maven Suite (`mvn -B -o clean test`)** | **115 / 115 Passed (Dec 15, 2026)** | Ran cleanly across all `31` test `.java` files (`Tests run: 115, Failures: 0, Errors: 0, Skipped: 0`), including `SignalingServiceTest`, `WebSocketIntegrationTest` (with UTF-8 emoji reactions), `AdminAndRateLimitUnitTest` (with `X-Forwarded-For` spoof guard), and stabilized `EmailNotificationsIntegrationTest`. |
+| **Frontend Production Build (`npm run build`)** | **Passed (Dec 15, 2026)** | Transformed `2471` Vite modules cleanly (`dist/_headers` and `dist/_redirects` verified in `dist/`), exit code `0`; `npm audit --omit=dev --audit-level=critical` exited cleanly (`0`). |
+| **GitHub Actions CI/CD** | **Passing on `main`** | Backend CI/CD (Java 21 + MySQL 8 + Docker) and Frontend CI/CD (Node 20 + Vite) run automatically on path pushes/PRs. |
+| **Codebase Inventory** | **Observed on Disk** | `135` main `.java` files (`17` controllers), `31` test `.java` files, `16` Flyway migrations (`V1`–`V16`), `20` JPA repositories/tables, `109` files under `frontend/src/`, and `15` active images under `frontend/public/images/`. |
 | **IDE Settings** | **Configured** | [`settings.json`](file:///d:/Zoom%20Clone/.vscode/settings.json) keeps Eclipse/Java language server settings tuned for Maven + Lombok. |

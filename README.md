@@ -1,6 +1,6 @@
 # Sabha Meetings — Video Conferencing & Workplace Platform
 
-**Sabha** (*The Meeting Platform*, built on the Zoom Clone codebase under `Zoom-Clone/`) is a full-stack real-time video conferencing and workplace app powered by **Java 21 + Spring Boot 3.3.5 + MySQL 8.0 + Flyway (`V1`–`V13`)** on the backend, **React 18.3.1 + Vite 6.0.3 + Tailwind CSS 3.4.17** on the frontend, and **STOMP over SockJS + WebRTC Mesh + LiveKit SFU** for signaling and media.
+**Sabha** (*The Meeting Platform*, built on the Zoom Clone codebase under `Zoom-Clone/`) is a full-stack real-time video conferencing and workplace app powered by **Java 21 + Spring Boot 3.3.5 + MySQL 8.0 + Flyway (`V1`–`V16`)** on the backend, **React 18.3.1 + Vite 6.0.3 + Tailwind CSS 3.4.17** on the frontend, and **STOMP over SockJS + WebRTC Mesh + LiveKit SFU** for signaling and media.
 
 ---
 
@@ -9,14 +9,14 @@
 | Layer | Technologies & Verified Versions |
 | --- | --- |
 | **Backend Core** | Java 21, Spring Boot `3.3.5` (Web, Validation, Security, Data JPA, WebSocket, Actuator), Lombok |
-| **Database & Migrations** | MySQL `8.0`, Flyway Core & Flyway MySQL (`V1`–`V13`, `19` tables), Hibernate `ddl-auto: validate`, `open-in-view: false` |
-| **Authentication & Security** | Spring Security (`STATELESS`), BCrypt, `jjwt` `0.12.6` (HS256 `access` 24h, `refresh` 7d, `join` 2h), Bucket4j `8.10.1` (`bucket4j-spring-boot-starter:0.12.8`) rate limiting + `is_admin` / `is_banned` checks |
+| **Database & Migrations** | MySQL `8.0` (local) / TiDB Cloud Serverless (prod), Flyway Core & Flyway MySQL (`V1`–`V16`, `20` tables), Hibernate `ddl-auto: validate`, `open-in-view: false` |
+| **Authentication & Security** | Spring Security (`STATELESS`, HSTS, strict `prod` CORS headers & `application-prod.yml`), BCrypt, OAuth 2.0 + PKCE, `jjwt` `0.12.6` (HS256 `access` 24h, `refresh` 7d, `join` 2h, `media` 1h), Bucket4j `8.10.1` (`bucket4j-spring-boot-starter:0.12.8`) proxy-safe rate limiting + `is_admin` / `is_banned` checks |
 | **Media, Backgrounds & Encryption** | Peer-to-Peer WebRTC Mesh (`<= 4` peers), LiveKit SFU (`io.livekit:livekit-server` `0.17.1`, `livekit-client` `^2.26.3`), `@mediapipe/tasks-vision` `^1.3.0` (`11` virtual backgrounds + blur), Web Crypto `ECDH P-256` + `AES-256-GCM` chat encryption (`e2ee.js`) |
-| **Recording & Storage** | LiveKit Composite Egress + Webhook Verification (`MP4` to Cloudflare R2 via AWS S3 SDK `2.29.51`), optional `ffmpeg`, browser `MediaRecorder` WebM upload, `video.js` `^8.24.2` |
+| **Recording & Storage** | LiveKit Composite Egress + Webhook Verification (`MP4` to Cloudflare R2 via AWS S3 SDK `2.29.51` or Cloudinary `1.39.0`), optional `ffmpeg`, browser `MediaRecorder` WebM upload, WebVTT subtitles (`V16`), `video.js` `^8.24.2` |
 | **Email & Scheduling** | Brevo (`com.sendinblue:sib-api-v3-sdk` `7.0.0`, `com.squareup.okio:okio:3.6.0`), Spring `@EnableScheduling` (`300000ms` 5-min reminder scan), RFC-5545 `.ics` calendar import/export |
-| **API Docs** | `springdoc-openapi-starter-webmvc-ui` `2.6.0` (`/swagger-ui.html`, `/v3/api-docs`) |
+| **API Docs** | `springdoc-openapi-starter-webmvc-ui` `2.6.0` (`/swagger-ui.html`, `/v3/api-docs` in `dev`; disabled in `prod`) |
 | **Frontend Core & UI** | React `18.3.1`, React Router DOM `6.28.0`, Axios `1.7.9`, `@stomp/stompjs` `7.0.0`, `sockjs-client` `1.6.1`, `lucide-react` `^1.89.0`, `three` `^0.187.0`, `@fontsource/{inter,lato,plus-jakarta-sans}`, Tailwind CSS `3.4.17` |
-| **Containerization & Hosting** | Docker Compose (`mysql:8.0` healthchecked), Multi-stage Backend `Dockerfile` (`maven:3.9.9-eclipse-temurin-21` -> `eclipse-temurin:21-jre-alpine`), Render (`render.yaml`) + Vercel (`vercel.json`) |
+| **CI/CD, Containers & Hosting** | GitHub Actions ([backend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/backend-ci-cd.yml), [frontend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/frontend-ci-cd.yml)), Docker Compose (`mysql:8.0`), Non-root multi-stage Backend `Dockerfile` (`appuser:appgroup`), Render (`render.yaml`), Vercel (`vercel.json`) & Cloudflare Pages (`_redirects`, `_headers`) |
 
 ---
 
@@ -33,13 +33,13 @@
    - **Refresh token (`7` days):** Saved only as a one-way SHA-256 hash in the database (`refresh_tokens`) so raw tokens are never stored in plain text.
    - **Join token (`2` hours, or `15` minutes while in a waiting room):** Stored only in React memory for the call currently open. It lets signed-in users and unauthenticated guests talk inside that one room without giving access to personal account settings.
 4. **Simple 3-Layer Backend Code:**
-   - **Controllers** (`14` REST controllers + `SignalingController`) accept web requests, check inputs, and verify permissions.
+   - **Controllers** (`17` classes in `com.zoomclone.controller`, including `SignalingController`) accept web requests, check inputs, and verify permissions.
    - **Services** enforce all business rules inside database transactions so partial changes never get saved halfway.
-   - **Repositories** read and write data across `19` MySQL tables managed sequentially by Flyway (`V1`–`V13`).
+   - **Repositories** (`20` JPA interfaces) read and write data across `20` MySQL tables managed sequentially by Flyway (`V1`–`V16`).
 5. **Workplace Suite & Sabha Visual Features:**
-   - **Sabha Intro & Auth (`/` -> `/login`):** Starts with a bright studio dot-wave animation that splits into mosaic pieces of the Sabha emblem and wordmark, reassembles seamlessly, and transitions into clean login and registration cards.
+   - **Sabha Intro & Auth (`/` -> `/login`):** Starts with the WebGL2 `SideRays` beam + bubble-splash logo reveal ([SabhaIntroPage.jsx](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/src/pages/SabhaIntroPage.jsx)) and transitions into a micro-interactive glass auth experience with OTP verification and Google/Facebook/X/Microsoft OAuth 2.0.
    - **Workplace Workspace (`/home`, `/meetings`, `/chat`, `/scheduler`, `/hub`):** Gives signed-in users a daily schedule dashboard, interactive meeting calendar with `.ics` import/export, persistent team chat channels, public booking pages (`/book/:slug`), and a Hub for documents, spreadsheets, data tables, whiteboards, notes, and clips—plus synced profile photos, theme modes (`Light`, `Dark`, `System`), and accent colors (`/api/users/me`).
-   - **In-Call Polish (`/meeting/:code`):** Features smart solo camera sizing (compact centered frame when the camera is off; full aspect-fit frame without black side bars when the camera is on), `11` real-world virtual backgrounds via MediaPipe, multi-click floating emoji reactions, natural female-voice/chime recording alerts (`Recording in progress` / `Recording stopped`), breakout rooms, live polls, and browser-based P-256 / AES-256-GCM verification codes.
+   - **In-Call Polish (`/meeting/:code`):** Features smart solo camera sizing (`640x360` when off; aspect-fit full frame when on), `11` MediaPipe virtual backgrounds, optimistic multi-click floating emoji reactions (supporting compact tiles, screen-share stage, mobile speaker pills, and reduced-motion mode), WebVTT subtitle capture (`V16`), voice/chime recording alerts, breakout rooms, live polls, and ECDH P-256 / AES-256-GCM verification codes.
 
 ```mermaid
 flowchart TB
@@ -75,8 +75,8 @@ flowchart TB
     end
 
     subgraph DataTier ["6. Database Layer"]
-        Repos["19 Spring Data JPA Repositories"]
-        MySQL[("MySQL 8.0 + Flyway V1 to V13 (19 Tables)")]
+        Repos["20 Spring Data JPA Repositories"]
+        MySQL[("MySQL 8.0 + Flyway V1 to V16 (20 Tables)")]
     end
 
     SPA --> Hooks
@@ -112,11 +112,11 @@ flowchart TB
 
 ---
 
-## Database Schema (Flyway `V1`–`V13`)
+## Database Schema (Flyway `V1`–`V16`)
 
 ### How the Database Is Organized
 
-- **Step-by-Step Migrations:** Spring Boot runs Flyway on startup using [`V1__init_schema.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V1__init_schema.sql) through [`V13__user_profile_and_preferences.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V13__user_profile_and_preferences.sql), bringing the schema to `19` MySQL tables. (`database/schema.sql` contains the earlier baseline `11`-table `V1`–`V4` setup script.)
+- **Step-by-Step Migrations:** Spring Boot runs Flyway on startup using [`V1__init_schema.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V1__init_schema.sql) through [`V16__recording_subtitles.sql`](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/db/migration/V16__recording_subtitles.sql), bringing the schema to `20` MySQL tables. (`database/schema.sql` contains the earlier baseline `V1`–`V4` setup script.)
 - **Guest Friendly:** Columns like `meeting_participants.user_id`, `chat_messages.sender_id`, and `recordings.recorded_by` allow `NULL` values so guests without accounts can join meetings, chat, and vote cleanly.
 - **Duplicate Protection:** Unique database keys prevent duplicate user emails (`uk_users_email`), duplicate meeting codes (`uk_meetings_code`), duplicate booking page slugs (`uk_scheduler_pages_slug`), duplicate breakout assignments (`uk_ba_participant`), and duplicate poll option votes (`uk_pv_vote`).
 
@@ -167,6 +167,9 @@ erDiagram
 | `V11__zoom_workplace_features.sql` | Creates `calendar_events`, `hub_assets`, `scheduler_booking_pages`, `scheduler_bookings`, `chat_channels`, `chat_channel_members`, `chat_channel_messages` |
 | `V12__meeting_host_passcode.sql` | Adds `host_passcode` to `meetings` so hosts can view or copy room passcodes |
 | `V13__user_profile_and_preferences.sql` | Expands `users.avatar_url` to `MEDIUMTEXT` and adds `users.preferences_json` (`MEDIUMTEXT`) |
+| `V14__cloudinary_and_auth_otp.sql` | Adds `recordings.public_id` and `users` email verification / OTP columns (`email_verified`, `otp_code`, `otp_purpose`, `otp_expires_at`) |
+| `V15__oauth_social_accounts.sql` | Makes `users.password_hash` nullable for social logins, adds `auth_provider`, and creates `oauth_accounts` |
+| `V16__recording_subtitles.sql` | Adds `subtitle_vtt` (`MEDIUMTEXT`) to `recordings` for synced subtitle playback |
 
 ---
 
@@ -175,23 +178,31 @@ erDiagram
 ```text
 Zoom-Clone/
 ├── .env                          # Single gitignored file holding ALL local APIs & env settings (backend + frontend)
+├── .github/workflows/            # GitHub Actions Java 21 backend & React/Vite frontend CI/CD pipelines
+│   ├── backend-ci-cd.yml
+│   └── frontend-ci-cd.yml
 ├── docker-compose.yml              # MySQL 8.0 service (port 3306, healthcheck, mysql_data volume)
 ├── database/schema.sql             # Standalone baseline DDL script (V1..V4 core tables)
-├── IMPLEMENTATION_BY_PROMPT.md     # Chronological build log across Prompt 1..16+ in plain English
-├── README.md                       # System architecture, setup, API reference & protocol guide
-├── render.yaml                     # Render backend deployment config
+├── IMPLEMENTATION_BY_PROMPT.md     # Chronological build log across Prompt 1..22 in plain English
+├── MERMAID_DIAGRAMS.md           # Visual architecture, auth, media, and CI/CD diagrams
+├── README.md                       # System architecture, setup, CI/CD, API & security guide
+├── render.yaml                     # Render Docker Blueprint (rootDir: backend, /api/health, prod profile)
 ├── backend/                        # Spring Boot 3.3.5 / Java 21 API & Signaling
-│   ├── Dockerfile
+│   ├── .dockerignore
+│   ├── Dockerfile                # Multi-stage Maven build running as non-root appuser:appgroup
 │   ├── pom.xml
 │   └── src/
 │       ├── main/java/com/zoomclone/{config,controller,dto,entity,exception,repository,security,service}
-│       └── main/resources/{application.yml,db/migration/V1..V14}
+│       └── main/resources/{application.yml,application-prod.yml,db/migration/V1..V16}
 └── frontend/                       # React 18 + Vite 6 + Tailwind 3 SPA
-    ├── vercel.json
+    ├── vercel.json                 # Vercel SPA rewrites + edge security headers
     ├── package.json
     ├── vite.config.js
     ├── tailwind.config.js
-    ├── public/images/              # 3 active Sabha logo/emblem PNGs, 11 virtual backgrounds, 1 join illustration
+    ├── public/
+    │   ├── _headers                # Cloudflare Pages edge security headers
+    │   ├── _redirects              # Cloudflare Pages SPA fallback (/* /index.html 200)
+    │   └── images/                 # 3 active Sabha logo/emblem PNGs, 11 virtual backgrounds, 1 join illustration
     └── src/{api,components,context,hooks,pages,styles,utils}
 ```
 
@@ -203,16 +214,17 @@ Zoom-Clone/
 
 All real local API keys and environment variables live in **one gitignored file** at `Zoom-Clone/.env` (read automatically by both Spring Boot via `spring.config.import` and Vite via `envDir: '..'`), while [application.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application.yml) holds only `${VAR:default}` placeholders:
 
-| Variable | Dev Default (`dev` profile) | Production Default (`application.yml`) | Purpose |
+| Variable | Dev Default (`dev` profile) | Production (`prod` / [application-prod.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application-prod.yml)) | Purpose |
 | --- | --- | --- | --- |
+| `SPRING_PROFILES_ACTIVE` | `dev` | `prod` (set in `render.yaml`) | Activates strict production hardening (no stacktraces, no Swagger UI, no fallback JWT key) |
 | `PORT` | `8080` | `8080` | HTTP + SockJS/STOMP server port |
-| `DB_URL` | `jdbc:mysql://localhost:3306/zoomclone?...` | Required | JDBC connection string |
-| `DB_USERNAME` / `DB_PASSWORD` | `zoom` / `zoompass` | Required | MySQL credentials |
-| `JWT_SECRET` | 62-char dev key (`>= 32` bytes) | Required (`>= 32` bytes) | HS256 signing secret |
+| `DB_URL` | `jdbc:mysql://localhost:3306/zoomclone?...` | Required (TiDB Cloud TLS JDBC URL) | JDBC connection string |
+| `DB_USERNAME` / `DB_PASSWORD` | `zoom` / `zoompass` | Required | MySQL / TiDB credentials |
+| `JWT_SECRET` | 62-char dev fallback (`>= 32` bytes) | **Strictly Required (`>= 32` bytes, no fallback)** | HS256 signing secret |
 | `JWT_EXPIRATION_MS` | `86400000` (24h) | `86400000` | Access token lifetime in ms |
 | `JWT_REFRESH_EXPIRATION_MS` | `604800000` (7d) | `604800000` | Refresh token lifetime in ms |
-| `FRONTEND_URL` | `http://localhost:3000` | `http://localhost:3000` | Comma-separated CORS & SockJS allowed origins |
-| `MEDIA_MODE` | `mesh` | `sfu` | Default room mode (`mesh` or `sfu`) |
+| `FRONTEND_URL` | `http://localhost:3000` | Deployed frontend origin(s) | Comma-separated CORS, SockJS, email & OAuth frontend URL |
+| `APP_MEDIA_MODE` (`MEDIA_MODE`) | `auto` | `auto` | Default room mode (`mesh`, `sfu`, or `auto`) |
 | `MEDIA_SFU_THRESHOLD` | `4` | `4` | Peer count that triggers switching from mesh to LiveKit SFU |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_WEBHOOK_SECRET` | `""` | `""` | LiveKit SFU connection & webhook secrets |
 | `RECORDING_STORAGE_DIR` | `./recordings` | `./recordings` | Local folder for uploaded WebM recordings |
@@ -227,7 +239,8 @@ All real local API keys and environment variables live in **one gitignored file*
 | Variable | Default / Example | Purpose |
 | --- | --- | --- |
 | `VITE_API_URL` | `http://localhost:8080` | REST API base URL |
-| `VITE_WS_URL` | `http://localhost:8080/ws` | SockJS + STOMP WebSocket URL |
+| `VITE_WS_URL` | `http://localhost:8080/ws` | SockJS + STOMP URL (`https://...` in production, as SockJS requires `http:`/`https:`) |
+| `VITE_MEDIA_MODE` | `auto` | Media engine mode override (`auto`, `mesh`, or `sfu`) |
 | `VITE_LIVEKIT_URL` | `""` | Optional LiveKit WebSocket override (`wss://...`) |
 | `VITE_TURN_URL` / `VITE_TURN_USERNAME` / `VITE_TURN_CREDENTIAL` | `""` | Optional TURN relay server for strict firewalls |
 
@@ -258,11 +271,15 @@ All real local API keys and environment variables live in **one gitignored file*
    Open `http://localhost:3000/`.
 
 4. **Build & Test Commands:**
-   - **Backend test suite (`mvn clean test`):** runs all unit and integration suites under `backend/src/test/java/` (`27` Java files, `26` test classes).
+   - **Backend test suite (`mvn -B clean test`):** runs all unit and integration suites under `backend/src/test/java/` (`31` Java files, `115` tests).
    - **Frontend production bundle:**
      ```powershell
      npm run build
      ```
+
+5. **CI/CD & Production Security Architecture:**
+   - **GitHub Actions:** [backend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/backend-ci-cd.yml) runs with `permissions: contents: read`, `persist-credentials: false`, MySQL `8.0` service container, Java 21 `mvn -B clean test`, non-root Docker build inspection, and optional `RENDER_DEPLOY_HOOK_URL` trigger on `main`. [frontend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/frontend-ci-cd.yml) runs Node `20`, `npm ci`, `npm audit --omit=dev --audit-level=critical`, and `npm run build`.
+   - **Backend & Edge Hardening:** [application-prod.yml](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/resources/application-prod.yml) disables Swagger/OpenAPI and detailed Actuator/error payloads in production and mandates `JWT_SECRET` without fallback; [SecurityConfig.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/config/SecurityConfig.java) enforces HSTS and explicit CORS headers; [RateLimitFilter.java](file:///d:/Zoom%20Clone/Zoom-Clone/backend/src/main/java/com/zoomclone/security/RateLimitFilter.java) uses framework-resolved `remoteAddr` (blocking spoofed `X-Forwarded-For` bypasses) and bounded bucket memory (`10,000` entries); [Dockerfile](file:///d:/Zoom%20Clone/Zoom-Clone/backend/Dockerfile) runs as non-root `appuser:appgroup`; [vercel.json](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/vercel.json) and [_headers](file:///d:/Zoom%20Clone/Zoom-Clone/frontend/public/_headers) apply matching frontend edge security headers.
 
 ---
 
@@ -342,9 +359,9 @@ All real local API keys and environment variables live in **one gitignored file*
 
 For full step-by-step details from Prompt 1 through recent updates, see [IMPLEMENTATION_BY_PROMPT.md](file:///d:/Zoom%20Clone/Zoom-Clone/IMPLEMENTATION_BY_PROMPT.md).
 
-| Check | Status & Date / Scope | Details |
+| Check | Status & Scope | Details |
 | --- | --- | --- |
-| **Latest Frontend Production Build (`npm run build`)** | **Passed (Current, Dec 11 2026)** | Ran in `frontend/` after the latest `public/images/` cleanup and `ZoomLogo.jsx` update: `2518` Vite modules transformed cleanly in `9.22s`, exit code `0` (`dist/assets/index-CtybmZCe.js`, `dist/assets/index-BPWllSt0.css`). |
-| **Live Runtime Services Check** | **Healthy (Dec 11 2026)** | Verified MySQL `8.0` on `:3306`, Spring Boot backend `UP` on `:8080/actuator/health` (`db: MySQL UP`), and Vite dev server returning HTTP `200` on `:3000` for updated UI modules and `/images/sabha-logo-intro.png`. |
-| **Prior Prompt 15 Backend Suite (`mvn clean test`)** | **76 / 76 Passed (Historical at Prompt 15 / `V10`)** | Ran against MySQL `8.0` across `21` test suites before the Prompt 16 Workplace additions (`V11`–`V13` added `CalendarServiceTest`, `ChatChannelServiceTest`, `HubServiceTest`, `SchedulerServiceTest`, `ZoomWorkplaceIntegrationTest`). Re-run `mvn clean test` in `backend/` when validating full backend + Workplace changes together. |
-| **Prior Prompt 9–15 Browser E2E Suites** | **Passed at Prompt 9–15 Milestones** | Real Chrome / Edge responsive checks (`13/13`), Lighthouse Accessibility `100/100` (`CLS = 0`), `axe-core` (`0` violations), Cloud Recording (`6/6`), Breakouts 6-peer (`9/9`), Polls 4-peer (`8/8`), Email Invites (`6/6`), and Rate Limit/Admin (`6/6`) verified before Prompt 16 updates. |
+| **Full Backend Suite (`mvn -B -o clean test`)** | **115 / 115 Passed (Dec 15, 2026)** | Ran against local MySQL `8.0` across all `31` test `.java` files after CI/CD, Docker, `application-prod.yml`, `SecurityConfig`, `RateLimitFilter`, emoji reaction, and `EmailNotificationsIntegrationTest` updates (`Tests run: 115, Failures: 0, Errors: 0, Skipped: 0`). |
+| **Frontend Production Build (`npm run build`)** | **Passed (Dec 15, 2026)** | Ran in `frontend/` after `_headers`, `_redirects`, `vercel.json`, and reaction fixes: `2471` Vite modules transformed cleanly (`dist/_headers` and `dist/_redirects` verified present), exit code `0`. |
+| **Frontend Runtime Dependency Audit** | **Passed at Critical (`npm audit --omit=dev --audit-level=critical`)** | `0` critical runtime CVEs (note `react-router-dom` `6.x` carries an upstream `7.x` breaking-major advisory at moderate/high level). |
+| **GitHub Actions Pipelines** | **Active on `origin/main`** | Both [backend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/backend-ci-cd.yml) and [frontend-ci-cd.yml](file:///d:/Zoom%20Clone/Zoom-Clone/.github/workflows/frontend-ci-cd.yml) verified passing on GitHub Actions. |

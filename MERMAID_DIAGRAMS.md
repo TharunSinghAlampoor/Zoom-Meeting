@@ -1,6 +1,6 @@
 # Sabha Meetings — Visual Architecture & Mermaid Diagrams
 
-Plain-English visual guide to how **Sabha Meetings** works end to end across the React frontend, Spring Boot backend, WebRTC/LiveKit media servers, and MySQL (`V1`–`V13`).
+Plain-English visual guide to how **Sabha Meetings** works end to end across the React frontend, Spring Boot backend, WebRTC/LiveKit media servers, MySQL (`V1`–`V16`), and GitHub Actions CI/CD deployment.
 
 ---
 
@@ -16,7 +16,7 @@ flowchart TB
     end
 
     subgraph SecurityLayer ["Backend Security Gates (:8080)"]
-        HttpGate["JwtAuthFilter + Bucket4j RateLimitFilter"]
+        HttpGate["JwtAuthFilter + Bounded RateLimitFilter + HSTS/CORS"]
         WsGate["StompAuthChannelInterceptor (/ws WebSocket auth)"]
     end
 
@@ -33,7 +33,7 @@ flowchart TB
         Storage["Cloudflare R2 / S3 OR Local Folder (./recordings)"]
     end
 
-    DB[("MySQL 8.0 Database (Flyway V1 to V13 — 19 Tables)")]
+    DB[("MySQL 8.0 Database (Flyway V1 to V16 — 20 Tables)")]
 
     Screens --> Hooks
     Hooks -->|"REST API calls"| HttpGate
@@ -172,6 +172,7 @@ flowchart TB
 ```mermaid
 erDiagram
     USERS ||--o{ REFRESH_TOKENS : owns
+    USERS ||--o{ OAUTH_ACCOUNTS : links
     USERS ||--o{ MEETINGS : hosts
     USERS ||--o{ MEETING_PARTICIPANTS : joins
     USERS ||--o{ CHAT_MESSAGES : sends
@@ -199,4 +200,23 @@ erDiagram
     POLLS ||--o{ POLL_VOTES : gathers
     POLL_OPTIONS ||--o{ POLL_VOTES : receives
     MEETING_PARTICIPANTS ||--o{ POLL_VOTES : submits
+```
+
+---
+
+## 7. GitHub Actions CI/CD & Hardened Deployment Flow
+
+```mermaid
+flowchart TB
+    DevPush["Push or PR to main / master"] --> Paths{"Changed Paths"}
+
+    Paths -->|"backend/** or backend-ci-cd.yml"| BWorkflow["Backend CI/CD (permissions: contents read)"]
+    Paths -->|"frontend/** or frontend-ci-cd.yml"| FWorkflow["Frontend CI/CD (permissions: contents read)"]
+
+    BWorkflow --> BChecks["No Tracked .env Guard -> MySQL 8.0 Service -> JDK 21 mvn clean test"]
+    BChecks --> BDocker["Docker Build -> Assert Non-Root User appuser:appgroup"]
+    BDocker -->|"main branch + RENDER_DEPLOY_HOOK_URL"| RenderDeploy["Render Blueprint (application-prod.yml, /api/health, TiDB Cloud TLS)"]
+
+    FWorkflow --> FChecks["Node 20 npm ci -> npm audit --audit-level=critical -> Vite npm run build"]
+    FChecks --> EdgeHost["Vercel (vercel.json) or Cloudflare Pages (_redirects + _headers)"]
 ```
