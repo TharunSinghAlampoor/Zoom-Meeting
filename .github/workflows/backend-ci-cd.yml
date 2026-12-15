@@ -32,10 +32,11 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uzoom -pzoompass"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uzoom -pzoompass"
           --health-interval=5s
           --health-timeout=2s
-          --health-retries=20
+          --health-retries=30
+          --health-start-period=10s
 
     steps:
       - name: Checkout Code
@@ -47,15 +48,16 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
+          cache-dependency-path: backend/pom.xml
 
       - name: Run Spring Boot Unit & Integration Tests
         env:
           SPRING_PROFILES_ACTIVE: dev
-          DB_URL: jdbc:mysql://localhost:3306/zoomclone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          DB_URL: jdbc:mysql://127.0.0.1:3306/zoomclone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
           DB_USERNAME: zoom
           DB_PASSWORD: zoompass
           JWT_SECRET: ci-pipeline-secret-key-must-be-at-least-32-chars-long
-          FRONTEND_URL: http://localhost:5173
+          FRONTEND_URL: http://localhost:3000
         run: |
           cd backend
           mvn -B clean test
@@ -66,7 +68,12 @@ jobs:
           docker build -t zoomclone-backend:ci .
 
       - name: Trigger Render Deploy Hook (Production)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.RENDER_DEPLOY_HOOK_URL != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-        run: curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
+        run: |
+          if [ -z "${RENDER_DEPLOY_HOOK_URL:-}" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL secret is not set; skipping Render deploy hook."
+            exit 0
+          fi
+          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
