@@ -19,6 +19,9 @@ SET status_new = CASE status
     ELSE 'ADMITTED'
 END;
 
+ALTER TABLE meeting_participants
+    DROP FOREIGN KEY fk_mp_meeting;
+
 DROP INDEX idx_mp_meeting_status ON meeting_participants;
 
 ALTER TABLE meeting_participants
@@ -28,3 +31,6 @@ ALTER TABLE meeting_participants
     RENAME COLUMN status_new TO status;
 
 CREATE INDEX idx_mp_meeting_status ON meeting_participants (meeting_id, status);
+
+ALTER TABLE meeting_participants
+    ADD CONSTRAINT fk_mp_meeting FOREIGN KEY (meeting_id) REFERENCES meetings (id) ON DELETE CASCADE;
