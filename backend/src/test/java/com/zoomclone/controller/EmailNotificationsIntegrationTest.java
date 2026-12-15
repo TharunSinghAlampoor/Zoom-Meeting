@@ -155,7 +155,7 @@ class EmailNotificationsIntegrationTest {
                                 "Sprint Review",
                                 null,
                                 false,
-                                Instant.now().plus(15, ChronoUnit.MINUTES),
+                                Instant.now().plus(25, ChronoUnit.MINUTES),
                                 30),
                         bearerHeaders(hostToken)),
                 MeetingResponse.class

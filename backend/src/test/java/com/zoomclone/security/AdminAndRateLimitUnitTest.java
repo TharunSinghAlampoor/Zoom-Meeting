@@ -94,6 +94,29 @@ class AdminAndRateLimitUnitTest {
     }
 
     @Test
+    void rateLimitFilter_ignoresSpoofedForwardedHeader() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(true, 10, 20);
+
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
+            req.setRemoteAddr("203.0.113.9");
+            req.addHeader("X-Forwarded-For", "198.51.100." + i);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(req, resp, filterChain);
+            assertEquals(200, resp.getStatus());
+        }
+
+        MockHttpServletRequest eleventhReq = new MockHttpServletRequest("POST", "/api/auth/login");
+        eleventhReq.setRemoteAddr("203.0.113.9");
+        eleventhReq.addHeader("X-Forwarded-For", "198.51.100.250");
+        MockHttpServletResponse eleventhResp = new MockHttpServletResponse();
+        filter.doFilter(eleventhReq, eleventhResp, filterChain);
+
+        assertEquals(429, eleventhResp.getStatus());
+        assertNotNull(eleventhResp.getHeader(HttpHeaders.RETRY_AFTER));
+    }
+
+    @Test
     void adminService_preventsSelfBanAndRejectsNonAdminUsers() {
         AdminService service = new AdminService(
                 userRepository,

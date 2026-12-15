@@ -1,0 +1,8 @@
+target/
+recordings/
+.env
+.env.*
+*.log
+*.dump
+*.dumpstream
+.git/

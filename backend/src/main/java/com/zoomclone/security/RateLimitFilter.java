@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Pattern JOIN_PATH_PATTERN = Pattern.compile("^/api/meetings/[^/]+/join$");
+    private static final int MAX_BUCKET_ENTRIES = 10_000;
 
     private final boolean enabled;
     private final int authRequestsPerMinute;
@@ -69,6 +70,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String principalKey = resolveKey(request, rule.scope(), rule.preferUserIdIfAuthenticated());
+        if (!buckets.containsKey(principalKey) && buckets.size() >= MAX_BUCKET_ENTRIES) {
+            buckets.clear();
+        }
         Bucket bucket = buckets.computeIfAbsent(
                 principalKey,
                 k -> createBucket(rule.capacityPerMinute()));
@@ -120,13 +124,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private static String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            String first = forwarded.split(",")[0].trim();
-            if (!first.isEmpty()) {
-                return first;
-            }
-        }
+        // Rely on request.getRemoteAddr() resolved via Spring server.forward-headers-strategy=framework
+        // so raw spoofable X-Forwarded-For client headers cannot bypass IP rate limits.
         String remote = request.getRemoteAddr();
         return remote != null && !remote.isBlank() ? remote : "unknown";
     }

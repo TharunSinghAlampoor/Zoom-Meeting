@@ -1,5 +1,12 @@
 name: Frontend CI/CD Pipeline
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 on:
   push:
     branches:
@@ -24,6 +31,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -36,6 +45,11 @@ jobs:
         run: |
           cd frontend
           npm ci
+
+      - name: Audit Production Dependencies (Critical CVEs)
+        run: |
+          cd frontend
+          npm audit --omit=dev --audit-level=critical
 
       - name: Build Production Bundle
         env:
