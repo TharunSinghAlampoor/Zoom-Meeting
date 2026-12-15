@@ -9,7 +9,9 @@ import com.zoomclone.dto.JoinMeetingRequest;
 import com.zoomclone.dto.JoinMeetingResponse;
 import com.zoomclone.dto.LoginRequest;
 import com.zoomclone.dto.MeetingResponse;
+import com.zoomclone.dto.ReactionRequest;
 import com.zoomclone.dto.RegisterRequest;
+import com.zoomclone.dto.RoomEventResponse;
 import com.zoomclone.dto.SignalMessage;
 import com.zoomclone.dto.UserResponse;
 import com.zoomclone.entity.MeetingParticipant;
@@ -149,6 +151,23 @@ class WebSocketIntegrationTest {
         try {
             CompletableFuture<SignalMessage> receivedOffer = new CompletableFuture<>();
             CompletableFuture<JsonNode> guestParticipantsJoined = new CompletableFuture<>();
+            CompletableFuture<RoomEventResponse> receivedReaction = new CompletableFuture<>();
+
+            hostSession.subscribe("/topic/room/" + code, new StompFrameHandler() {
+                @Override
+                @NonNull
+                public Type getPayloadType(@NonNull StompHeaders headers) {
+                    return RoomEventResponse.class;
+                }
+
+                @Override
+                public void handleFrame(@NonNull StompHeaders headers, Object payload) {
+                    RoomEventResponse event = (RoomEventResponse) payload;
+                    if ("REACTION".equals(event.getType())) {
+                        receivedReaction.complete(event);
+                    }
+                }
+            });
 
             guestSession.subscribe("/user/queue/signal", new StompFrameHandler() {
                 @Override
@@ -184,6 +203,13 @@ class WebSocketIntegrationTest {
 
             JsonNode bothParticipants = guestParticipantsJoined.get(5, TimeUnit.SECONDS);
             assertThat(bothParticipants).hasSize(2);
+
+            guestSession.send("/app/room/" + code + "/reaction", new ReactionRequest("👍"));
+            RoomEventResponse reactionEvent = receivedReaction.get(5, TimeUnit.SECONDS);
+            assertThat(reactionEvent.getType()).isEqualTo("REACTION");
+            assertThat(reactionEvent.getParticipantId()).isEqualTo(guestJoin.getParticipantId());
+            assertThat(reactionEvent.getDisplayName()).isEqualTo("WS Guest");
+            assertThat(reactionEvent.getEmoji()).isEqualTo("👍");
 
             ObjectNode offerData = objectMapper.createObjectNode();
             offerData.put("type", "offer");

@@ -555,16 +555,31 @@ export function VideoTile({
       </div>
 
       {/* Floating Zoom Reactions (independent burst streams for continuous clicking) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-12 h-24" aria-hidden="true">
-        {reactions.map((item) => (
-          <span
-            key={item.id}
-            className="zm-reaction-float absolute bottom-0 left-1/2 -translate-x-1/2 text-3xl drop-shadow-md"
-            style={{ marginLeft: `${item.offsetX || 0}px` }}
-          >
-            {item.emoji}
-          </span>
-        ))}
+      <div
+        className={`pointer-events-none absolute inset-x-0 z-20 select-none ${
+          compact ? 'bottom-6 h-14' : 'bottom-12 h-24'
+        }`}
+        aria-hidden="true"
+      >
+        {reactions.map((item) => {
+          const clampedOffset = compact
+            ? Math.max(-22, Math.min(22, item.offsetX || 0))
+            : item.offsetX || 0;
+          return (
+            <span
+              key={item.id}
+              className={`zm-reaction-float absolute bottom-0 left-1/2 -translate-x-1/2 leading-none drop-shadow-md ${
+                compact ? 'zm-reaction-float--compact text-2xl' : 'text-3xl'
+              }`}
+              style={{
+                marginLeft: `${clampedOffset}px`,
+                textShadow: '0 2px 10px rgba(0, 0, 0, 0.55)',
+              }}
+            >
+              {item.emoji}
+            </span>
+          );
+        })}
       </div>
 
       {/* Bottom-Left Translucent Dark Pill Badge */}

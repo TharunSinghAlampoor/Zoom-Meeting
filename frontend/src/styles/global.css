@@ -74,15 +74,15 @@ body {
   }
   18% {
     opacity: 1;
-    transform: translate(-50%, -14px) scale(1.35);
+    transform: translate(-50%, var(--zm-reaction-pop-y, -14px)) scale(1.35);
   }
   75% {
     opacity: 0.95;
-    transform: translate(-50%, -58px) scale(1.05);
+    transform: translate(-50%, var(--zm-reaction-mid-y, -58px)) scale(1.05);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -78px) scale(0.7);
+    transform: translate(-50%, var(--zm-reaction-end-y, -78px)) scale(0.7);
   }
 }
 
@@ -140,7 +140,14 @@ body {
 }
 
 .zm-reaction-float {
+  will-change: transform, opacity;
   animation: zmReactionFloat 2.4s ease-out forwards;
+}
+
+.zm-reaction-float--compact {
+  --zm-reaction-pop-y: -8px;
+  --zm-reaction-mid-y: -30px;
+  --zm-reaction-end-y: -44px;
 }
 
 .zm-hand-pulse {

@@ -280,17 +280,40 @@ public class SignalingService implements RoomEventPublisher {
     }
 
     public void sendReaction(String code, StompPrincipal principal, ReactionRequest request) {
-        Room room = requireRoom(code);
-        Long senderId = resolveParticipantIdInRoom(code, principal, room);
-        RoomParticipantDto participant = room.getParticipant(senderId)
-                .orElseThrow(() -> new IllegalStateException("Participant not in room"));
+        String emoji = request != null && request.getEmoji() != null ? request.getEmoji().trim() : "";
+        if (emoji.isEmpty()) {
+            throw new IllegalArgumentException("Emoji is required");
+        }
+
+        Room room = rooms.get(code);
+        Long senderId = null;
+        String displayName = null;
+
+        if (room != null) {
+            Long candidateId = resolveParticipantId(code, principal);
+            Optional<RoomParticipantDto> inRoom = room.getParticipant(candidateId);
+            if (inRoom.isPresent()) {
+                senderId = candidateId;
+                displayName = inRoom.get().getDisplayName();
+            }
+        }
+
+        if (senderId == null) {
+            MeetingParticipant participant = resolveAdmittedParticipant(code, principal);
+            if (participant.getMeeting() != null
+                    && participant.getMeeting().getStatus() == Meeting.Status.ENDED) {
+                throw new IllegalStateException("Meeting has ended");
+            }
+            senderId = participant.getId();
+            displayName = participant.getDisplayName();
+        }
 
         RoomEventResponse event = RoomEventResponse.builder()
                 .type("REACTION")
                 .meetingCode(code)
                 .participantId(senderId)
-                .displayName(participant.getDisplayName())
-                .emoji(request.getEmoji())
+                .displayName(displayName)
+                .emoji(emoji)
                 .timestamp(Instant.now())
                 .build();
 

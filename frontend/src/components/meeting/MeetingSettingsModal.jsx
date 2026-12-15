@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 
-const REACTION_EMOJIS = ['👍', '👏', '😂', '🎉', '😮', '🤔'];
+const REACTION_EMOJIS = ['👍', '👏', '😂', '🎉', '😮', '❤️', '🤔'];
 
 export function MeetingSettingsModal({
   open,
@@ -493,7 +493,11 @@ export function MeetingSettingsModal({
                   <button
                     key={emoji}
                     type="button"
-                    onClick={() => onSendReaction(emoji)}
+                    aria-label={`React with ${emoji}`}
+                    onClick={() => {
+                      onSendReaction(emoji);
+                      onClose?.();
+                    }}
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#262629] text-lg transition hover:bg-[#323236] active:scale-90"
                   >
                     {emoji}

@@ -406,4 +406,14 @@ html {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .zm-reaction-float {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: translate(-50%, -18px) scale(1.05) !important;
+  }
+
+  .zm-reaction-float--compact {
+    transform: translate(-50%, -8px) scale(1) !important;
+  }
 }

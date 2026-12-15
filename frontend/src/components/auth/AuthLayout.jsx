@@ -132,11 +132,10 @@ export function AuthLayout({
             state={{ fromIntro: true }}
             onClick={handleHeaderActionClick('/login')}
             aria-current={isLogin ? 'page' : undefined}
-            className={`za-focus-ring za-header-pill inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold sm:min-h-[42px] sm:px-5 sm:py-2 sm:text-sm ${
-              isLogin
+            className={`za-focus-ring za-header-pill inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold sm:min-h-[42px] sm:px-5 sm:py-2 sm:text-sm ${isLogin
                 ? 'bg-[#0B5CFF] text-white shadow-[0_6px_16px_-4px_rgba(11,92,255,0.42)] hover:bg-[#094EE0] active:bg-[#073DB8]'
                 : 'border border-[#0F172A]/14 bg-white/85 text-[#0F172A] shadow-xs backdrop-blur-md hover:border-[#0F172A]/28 hover:bg-white active:bg-[#F8FAFC]'
-            }`}
+              }`}
           >
             Sign in
           </Link>
@@ -145,11 +144,10 @@ export function AuthLayout({
             state={{ fromIntro: true }}
             onClick={handleHeaderActionClick('/register')}
             aria-current={!isLogin ? 'page' : undefined}
-            className={`za-focus-ring za-header-pill inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold sm:min-h-[42px] sm:px-5 sm:py-2 sm:text-sm ${
-              !isLogin
+            className={`za-focus-ring za-header-pill inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold sm:min-h-[42px] sm:px-5 sm:py-2 sm:text-sm ${!isLogin
                 ? 'bg-[#0B5CFF] text-white shadow-[0_6px_16px_-4px_rgba(11,92,255,0.42)] hover:bg-[#094EE0] active:bg-[#073DB8]'
                 : 'border border-[#0F172A]/14 bg-white/85 text-[#0F172A] shadow-xs backdrop-blur-md hover:border-[#0F172A]/28 hover:bg-white active:bg-[#F8FAFC]'
-            }`}
+              }`}
           >
             Create account
           </Link>

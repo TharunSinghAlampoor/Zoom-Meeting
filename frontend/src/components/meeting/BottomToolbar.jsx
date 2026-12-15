@@ -67,7 +67,18 @@ export function BottomToolbar({
 }) {
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [reactionsMenuOpen, setReactionsMenuOpen] = useState(false);
+  const [lastSentEmoji, setLastSentEmoji] = useState(null);
   const barRef = useRef(null);
+  const reactionPulseTimerRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      if (reactionPulseTimerRef.current) {
+        clearTimeout(reactionPulseTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const onOutside = (e) => {
@@ -163,15 +174,27 @@ export function BottomToolbar({
         <div
           role="dialog"
           aria-label="Send reaction"
-          className="absolute bottom-[74px] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-[#1B1E26] px-3 py-2 shadow-2xl"
+          className="absolute bottom-[74px] left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-[#1B1E26] px-2.5 py-1.5 shadow-2xl sm:gap-1.5 sm:px-3 sm:py-2"
         >
           {REACTION_EMOJIS.map((emoji) => (
             <button
               key={emoji}
               type="button"
+              title={emoji}
               aria-label={`React with ${emoji}`}
-              onClick={() => onSendReaction?.(emoji)}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-xl transition hover:scale-125 hover:bg-white/10 active:scale-90"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUserActivity?.();
+                onSendReaction?.(emoji);
+                setLastSentEmoji(emoji);
+                if (reactionPulseTimerRef.current) {
+                  clearTimeout(reactionPulseTimerRef.current);
+                }
+                reactionPulseTimerRef.current = setTimeout(() => setLastSentEmoji(null), 320);
+              }}
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg transition hover:scale-125 hover:bg-white/10 active:scale-90 sm:h-9 sm:w-9 sm:text-xl ${
+                lastSentEmoji === emoji ? 'scale-110 bg-[#0B5CFF]/25 ring-2 ring-[#60A5FA]/70' : ''
+              }`}
             >
               {emoji}
             </button>
@@ -179,8 +202,11 @@ export function BottomToolbar({
           <button
             type="button"
             aria-label="Close reactions"
-            onClick={() => setReactionsMenuOpen(false)}
-            className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-full text-xs text-[#9CA3AF] transition hover:bg-white/10 hover:text-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              setReactionsMenuOpen(false);
+            }}
+            className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs text-[#9CA3AF] transition hover:bg-white/10 hover:text-white"
           >
             ✕
           </button>

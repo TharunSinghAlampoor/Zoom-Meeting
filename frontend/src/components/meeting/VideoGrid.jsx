@@ -63,6 +63,7 @@ export function VideoGrid({
                   isScreenSharing
                   selectedSpeakerId={selectedSpeakerId}
                   quality={screenShareTiles[0].quality}
+                  reactions={reactionsByParticipant[String(screenShareTiles[0].participant?.id)] || []}
                 />
               ) : (
                 <div className="zm-gallery-grid" data-cols={Math.min(2, screenShareTiles.length)}>
@@ -75,6 +76,7 @@ export function VideoGrid({
                       isScreenSharing
                       selectedSpeakerId={selectedSpeakerId}
                       quality={tile.quality}
+                      reactions={reactionsByParticipant[String(tile.participant?.id)] || []}
                     />
                   ))}
                 </div>
@@ -159,6 +161,7 @@ export function VideoGrid({
                 isScreenSharing
                 selectedSpeakerId={selectedSpeakerId}
                 quality={activeScreenSpotlight.quality}
+                reactions={reactionsByParticipant[String(activeScreenSpotlight.participant?.id)] || []}
               />
             ) : (
               spotlightParticipant && (
@@ -194,6 +197,8 @@ export function VideoGrid({
             <div className="zm-speaker-thumbs" aria-label="Participant thumbnails">
               {thumbnailPeers.map((p, idx) => {
                 const isLocal = Number(p.id) === Number(myParticipantId);
+                const peerReactions = reactionsByParticipant[String(p.id)] || [];
+                const latestReaction = peerReactions[peerReactions.length - 1];
                 const initials = (p.displayName || '?')
                   .trim()
                   .split(/\s+/)
@@ -234,6 +239,11 @@ export function VideoGrid({
                         </span>
                       )}
                       <span className="max-w-[90px] truncate">{p.displayName}</span>
+                      {latestReaction && (
+                        <span className="text-sm leading-none" aria-hidden="true">
+                          {latestReaction.emoji}
+                        </span>
+                      )}
                       {p.micEnabled === false && (
                         <MicIcon muted className="h-3 w-3" style={{ color: 'var(--danger)' }} />
                       )}

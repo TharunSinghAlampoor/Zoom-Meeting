@@ -314,6 +314,9 @@ export function MeetingPage() {
   const lastBreakoutRoomIdRef = useRef(null);
   const lastBroadcastRef = useRef({ text: '', ts: 0 });
   const lastPollNoticeRef = useRef({ key: '', ts: 0 });
+  const pendingLocalReactionsRef = useRef([]);
+  const reactionTimersRef = useRef(new Set());
+  const lastReactionDisconnectNoticeRef = useRef(0);
 
   const appendSystemMessage = useCallback((content) => {
     if (!content) {
@@ -500,6 +503,10 @@ export function MeetingPage() {
     setDetailedResultsByPoll({});
     setSharedPollResults(null);
     setDismissedPollBannerIds([]);
+    setReactionsByParticipant({});
+    pendingLocalReactionsRef.current = [];
+    reactionTimersRef.current.forEach((timerId) => clearTimeout(timerId));
+    reactionTimersRef.current.clear();
     prevParticipantsMapRef.current = new Map();
     rosterCacheRef.current = new Map();
     autoJoinedBreakoutRef.current = false;
@@ -549,6 +556,14 @@ export function MeetingPage() {
     [announce, toast]
   );
 
+  useEffect(
+    () => () => {
+      reactionTimersRef.current.forEach((timerId) => clearTimeout(timerId));
+      reactionTimersRef.current.clear();
+    },
+    []
+  );
+
   const addReactionBubble = useCallback((participantId, emoji) => {
     const key = String(participantId);
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -557,7 +572,8 @@ export function MeetingPage() {
       ...prev,
       [key]: [...(prev[key] || []).slice(-19), { id, emoji, offsetX }],
     }));
-    setTimeout(() => {
+    const timerId = setTimeout(() => {
+      reactionTimersRef.current.delete(timerId);
       setReactionsByParticipant((prev) => {
         const list = (prev[key] || []).filter((r) => r.id !== id);
         if (list.length === 0) {
@@ -568,6 +584,7 @@ export function MeetingPage() {
         return { ...prev, [key]: list };
       });
     }, 2450);
+    reactionTimersRef.current.add(timerId);
   }, []);
 
   const webrtcSendSignalRef = useRef(null);
@@ -929,7 +946,21 @@ export function MeetingPage() {
     (event) => {
       switch (event.type) {
         case 'REACTION':
-          if (event.participantId && event.emoji) {
+          if (event.participantId != null && event.emoji) {
+            const isSelf = Number(event.participantId) === Number(joinSession?.participantId);
+            if (isSelf) {
+              const now = Date.now();
+              pendingLocalReactionsRef.current = pendingLocalReactionsRef.current.filter(
+                (item) => item.expiresAt > now
+              );
+              const matchIdx = pendingLocalReactionsRef.current.findIndex(
+                (item) => item.emoji === event.emoji
+              );
+              if (matchIdx !== -1) {
+                pendingLocalReactionsRef.current.splice(matchIdx, 1);
+                break;
+              }
+            }
             addReactionBubble(event.participantId, event.emoji);
           }
           break;
@@ -1339,7 +1370,8 @@ export function MeetingPage() {
     [applyMyBreakoutAssignment, media, showNotice]
   );
 
-  const activeSignalingCode = activeBreakoutSession?.livekitRoomName || code;
+  const activeSignalingCode =
+    activeBreakoutSession?.livekitRoomName || joinSession?.meetingCode || code;
   const activeSignalingToken = endedReason
     ? null
     : activeBreakoutSession?.signalingToken || joinSession?.joinToken;
@@ -1527,6 +1559,31 @@ export function MeetingPage() {
   webrtcSendSignalRef.current = signaling.sendSignal;
   signalingSendMediaRef.current = signaling.sendMediaState;
   signalingSendCaptionRef.current = signaling.sendCaption;
+
+  const handleSendReaction = useCallback(
+    (emoji) => {
+      const cleanEmoji = typeof emoji === 'string' ? emoji.trim() : '';
+      if (!cleanEmoji || joinSession?.participantId == null) {
+        return false;
+      }
+      addReactionBubble(joinSession.participantId, cleanEmoji);
+      const sent = signaling.sendReaction(cleanEmoji);
+      if (sent) {
+        const now = Date.now();
+        pendingLocalReactionsRef.current = pendingLocalReactionsRef.current
+          .filter((item) => item.expiresAt > now)
+          .concat({ emoji: cleanEmoji, expiresAt: now + 5000 });
+      } else {
+        const now = Date.now();
+        if (now - lastReactionDisconnectNoticeRef.current > 4000) {
+          lastReactionDisconnectNoticeRef.current = now;
+          toast.info('Connection is syncing — others may not see this reaction yet.');
+        }
+      }
+      return sent;
+    },
+    [addReactionBubble, joinSession?.participantId, signaling, toast]
+  );
 
   const liveCaptions = useLiveCaptions({
     enabled: captionsEnabled && joinSession?.status === 'ADMITTED',
@@ -2889,7 +2946,7 @@ export function MeetingPage() {
           onTogglePauseRecording={handleTogglePauseRecording}
           onOpenHostControls={() => setHostControlsOpen(true)}
           onOpenInvite={() => setInviteModalOpen(true)}
-          onSendReaction={signaling.sendReaction}
+          onSendReaction={handleSendReaction}
           onOpenFullPreferences={() => setFullPrefsOpen(true)}
           captionsEnabled={captionsEnabled}
           onToggleCaptions={handleToggleCaptions}
@@ -3007,7 +3064,7 @@ export function MeetingPage() {
           setUnreadPrivateCount(0);
           setActivePanel((curr) => (curr === 'chat' ? null : 'chat'));
         }}
-        onSendReaction={signaling.sendReaction}
+        onSendReaction={handleSendReaction}
         onToggleRaiseHand={() =>
           signaling.sendRaiseHand(!myParticipantRecord?.handRaised)
         }

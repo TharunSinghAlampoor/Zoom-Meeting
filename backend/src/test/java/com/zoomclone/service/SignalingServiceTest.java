@@ -300,6 +300,38 @@ class SignalingServiceTest {
     }
 
     @Test
+    void sendReaction_admittedParticipantBeforeRoomJoin_resolvesFromDbAndRejectsWaitingOrBlank() {
+        when(participantRepository.findByIdAndMeetingMeetingCode(200L, CODE))
+                .thenReturn(Optional.of(guestParticipant));
+
+        StompPrincipal guestPrincipal = new StompPrincipal(200L, null, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+        signalingService.sendReaction(CODE, guestPrincipal, new ReactionRequest("👍"));
+
+        ArgumentCaptor<RoomEventResponse> eventCaptor = ArgumentCaptor.forClass(RoomEventResponse.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/room/" + CODE), eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getType()).isEqualTo("REACTION");
+        assertThat(eventCaptor.getValue().getParticipantId()).isEqualTo(200L);
+        assertThat(eventCaptor.getValue().getDisplayName()).isEqualTo("Guest");
+        assertThat(eventCaptor.getValue().getEmoji()).isEqualTo("👍");
+
+        MeetingParticipant waitingParticipant = MeetingParticipant.builder()
+                .id(300L)
+                .meeting(meeting)
+                .displayName("Waiting")
+                .role(MeetingParticipant.Role.PARTICIPANT)
+                .status(MeetingParticipant.Status.WAITING)
+                .build();
+        when(participantRepository.findByIdAndMeetingMeetingCode(300L, CODE))
+                .thenReturn(Optional.of(waitingParticipant));
+        StompPrincipal waitingPrincipal = new StompPrincipal(300L, null, JwtUtil.TOKEN_TYPE_JOIN, CODE);
+
+        assertThatThrownBy(() -> signalingService.sendReaction(CODE, waitingPrincipal, new ReactionRequest("👏")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> signalingService.sendReaction(CODE, guestPrincipal, new ReactionRequest("   ")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void hostAction_admitSendsChatToken_and_denyDeletesWaiting() {
         JwtUtil realJwtUtil = new JwtUtil("0123456789abcdef0123456789abcdef", 86400000L, 604800000L);
         SignalingService tokenAwareService = new SignalingService(
