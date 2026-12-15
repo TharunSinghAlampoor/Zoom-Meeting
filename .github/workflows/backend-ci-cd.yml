@@ -1,0 +1,72 @@
+name: Backend CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-ci-cd.yml'
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-ci-cd.yml'
+
+jobs:
+  backend-test-and-build:
+    name: Build & Test Spring Boot (Java 21)
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: zoomclone
+          MYSQL_USER: zoom
+          MYSQL_PASSWORD: zoompass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uzoom -pzoompass"
+          --health-interval=5s
+          --health-timeout=2s
+          --health-retries=20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run Spring Boot Unit & Integration Tests
+        env:
+          SPRING_PROFILES_ACTIVE: dev
+          DB_URL: jdbc:mysql://localhost:3306/zoomclone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          DB_USERNAME: zoom
+          DB_PASSWORD: zoompass
+          JWT_SECRET: ci-pipeline-secret-key-must-be-at-least-32-chars-long
+          FRONTEND_URL: http://localhost:5173
+        run: |
+          cd backend
+          mvn -B clean test
+
+      - name: Verify Docker Image Build
+        run: |
+          cd backend
+          docker build -t zoomclone-backend:ci .
+
+      - name: Trigger Render Deploy Hook (Production)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.RENDER_DEPLOY_HOOK_URL != ''
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"

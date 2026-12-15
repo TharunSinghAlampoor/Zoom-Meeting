@@ -2,11 +2,13 @@ services:
   - type: web
     name: zoom-clone-backend
     runtime: docker
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
     plan: free
-    healthCheckPath: /actuator/health
+    healthCheckPath: /api/health
     envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
       - key: PORT
         value: "8080"
       - key: DB_URL
@@ -19,8 +21,8 @@ services:
         generateValue: true
       - key: FRONTEND_URL
         sync: false
-      - key: MEDIA_MODE
-        value: sfu
+      - key: APP_MEDIA_MODE
+        value: auto
       - key: MEDIA_SFU_THRESHOLD
         value: "4"
       - key: LIVEKIT_URL
